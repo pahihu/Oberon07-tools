@@ -235,7 +235,7 @@ MODULE Depends; (* Phu 28.2.2026 *)
       EndLine; String("   ");
       IF smbfound THEN String(" smb") END ;
       IF rscfound THEN String(" rsc") END ;
-      IF modfound THEN
+      IF modfound & smbfound THEN
         String(" mod");
         String(" Older(mod,smb)="); Boolean(Older(mod,smb));
         String(" Older(mod,rsc)="); Boolean(Older(mod,rsc))
@@ -279,6 +279,19 @@ MODULE Depends; (* Phu 28.2.2026 *)
     END
   END Compile;
 
+  PROCEDURE Quote(VAR path: ARRAY OF CHAR);
+    VAR tmp: Path;
+      i: INTEGER;
+  BEGIN
+    IF path[1] = ":" THEN
+      tmp[0] := "'";
+      i := 0; WHILE path[i] # 0X DO tmp[i + 1] := path[i]; INC(i) END ;
+      tmp[i + 1] := "'";
+      tmp[i + 2] := 0X;
+      COPY(tmp, path)
+    END
+  END Quote;
+
   PROCEDURE ScanOne(path: ARRAY OF CHAR);
     VAR T: Texts.Text;
         i, nimports: INTEGER;
@@ -287,24 +300,34 @@ MODULE Depends; (* Phu 28.2.2026 *)
         fname, fnamei: Path;
         found: BOOLEAN;
         ret: LONGINT;
+        sameDir: BOOLEAN;
   BEGIN
     COPY(path, fname); found := RedirFiles.FindOld(fname);
-    IF found & (fname[0] = ".") THEN
-    EndLine; String(" scanning "); String(path); Texts.Append(Oberon.Log, W.buf);
-    NEW(T); Texts.Open(T, fname);
-    IF T.len > 0 THEN
-      ScanImports(T, mod, nimports, imports);
-      IF ~build THEN DependencyRule(mod, nimports, imports) END ;
-      IF recurse & ~error THEN
-        FOR i := 0 TO nimports-1 DO
-          IF FindModule(imports[i]) = NIL THEN
-            MakeFilename(fnamei, imports[i], ".Mod"); ScanOne(fnamei)
+    IF found (*& (fname[0] = ".")*) THEN
+      EndLine; String(" scanning "); String(path);
+      sameDir := fname[0] = ".";
+      IF ~sameDir THEN String(" ["); String(fname); String("]") END ;
+      Texts.Append(Oberon.Log, W.buf);
+      NEW(T); Texts.Open(T, fname);
+      IF T.len > 0 THEN
+        ScanImports(T, mod, nimports, imports);
+        IF ~build THEN DependencyRule(mod, nimports, imports) END ;
+        IF recurse & ~error THEN
+          FOR i := 0 TO nimports-1 DO
+            IF FindModule(imports[i]) = NIL THEN
+              MakeFilename(fnamei, imports[i], ".Mod"); ScanOne(fnamei)
+            END
+          END ;
+          IF build & ~error THEN
+            IF sameDir THEN
+              Compile(path, nimports, imports)
+            ELSE
+              Quote(fname); Compile(fname, nimports, imports)
+            END
           END
-        END ;
-        IF build & ~error THEN Compile(path, nimports, imports) END
+        END
+      ELSE String(" cannot open")
       END
-    ELSE String(" cannot open")
-    END ;
     END
   END ScanOne;
 

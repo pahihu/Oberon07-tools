@@ -19,6 +19,7 @@ MODULE Texts;
     dos = FALSE;
     int64Precision = 19;
     int32Precision = 10;
+    MaxPath = 256;
 
   (*------------------------------------------------------------------*)
   TYPE
@@ -44,7 +45,7 @@ MODULE Texts;
       y*: LONGREAL;
       c*: CHAR;
       len*: INTEGER;
-      s*: ARRAY 32 OF CHAR
+      s*: ARRAY MaxPath OF CHAR
     END;
     
     StringPtr = POINTER TO ARRAY OF CHAR;
@@ -147,6 +148,10 @@ MODULE Texts;
       Read(S, ch);
       WHILE (ch # 22X) & (ch >= " ") & (i # 31) DO S.s[i] := ch; INC(i); Read(S, ch) END;
       S.s[i] := 0X; S.len := i+1; Read(S, ch); S.class := String
+    ELSIF ch = 27X THEN (*quoted string*)
+      Read(S, ch);
+      WHILE (ch # 27X) & (ch >= " ") & (i # MaxPath - 1) DO S.s[i] := ch; INC(i); Read(S, ch) END;
+      S.s[i] := 0X; S.len := i+1; Read(S, ch); S.class := Name
     ELSE hex := FALSE;
       IF ch = "-" THEN neg := TRUE; Save; Read(S, ch) ELSE neg := FALSE END ;
       IF ("0" <= ch) & (ch <= "9") THEN (*number*)
