@@ -10,7 +10,7 @@ do
     eval "value=\$$i"
     case "$value" in
     -nocc)
-        CPPFLAGS="-DOCG_CORTEX_M_CC=0"
+        CPPFLAGS="-UOCG_CORTEX_M_CC -DOCG_CORTEX_M_CC=0"
         CC=0
         shift
         ;;
@@ -43,6 +43,7 @@ echo "MAINDBG=$MAINDBG"
 echo "----------------"
 ###
 RTDIR=${OCG_RUNTIME_DIR}/cortexm
+POCCRTDIR=$ADIR/POCC/cortexm
 CPPRTDIR=$RTDIR
 if [ "$opsys" = "Msys" ];
 then
@@ -59,18 +60,28 @@ else
   CPPFLAGS="$CPPFLAGS"
 fi
 ###
+# 261129AP POCC runtime
+if [ -s ${POCCRTDIR}/runtime.c ];
+then
+  rm -f runtime.c
+  ln -sf ${POCCRTDIR}/runtime.c .
+  EXTRA_OBJS=runtime.o
+fi
+EXTRA_OBJS="$RTDIR/coro.o ${EXTRA_OBJS}"
+echo "EXTRA_OBJS=${EXTRA_OBJS}"
+###
 if [ -z "$ARGS" ];
 then
   make -f $MAIN.mk \
 	  LDSCRIPT=$RTDIR/memmap.gnu \
-	  EXTRA_OBJS=$RTDIR/coro.o \
+	  EXTRA_OBJS="${EXTRA_OBJS}" \
 	  STARTUP_OBJS=$RTDIR/vectors.o \
 	  ASFLAGS="-Wa,--defsym,HAVE_OCG_IRQ_15_Handler=$SYSTICK" \
 	  CPPFLAGS="$CPPFLAGS"
 else
   make -f $MAIN.mk \
 	  LDSCRIPT=$RTDIR/memmap.gnu \
-	  EXTRA_OBJS=$RTDIR/coro.o \
+	  EXTRA_OBJS="${EXTRA_OBJS}" \
 	  STARTUP_OBJS=$RTDIR/vectors.o \
 	  ASFLAGS="-Wa,--defsym,HAVE_OCG_IRQ_15_Handler=$SYSTICK" \
 	  CPPFLAGS="$CPPFLAGS" \
