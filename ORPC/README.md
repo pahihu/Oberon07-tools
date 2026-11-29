@@ -104,6 +104,31 @@ Dependencies retain library behavior. Without `/b`, no C `main` is emitted.
 main module name. The graph limit is 1,024 modules per root. Output files are
 written in the compiler's current working directory, as with ordinary translation.
 
+### Host shared libraries
+
+```sh
+./ORPC Compile AddOn.Mod/d
+make -f AddOn.mk
+./ORPC Compile Main.Mod/bd
+make -f Main.mk
+```
+
+`/d` builds the root and every import as individual shared libraries.
+`/bd` builds the root as a C executable and builds its imports as shared
+libraries. The generated makefile selects ELF `.so`, Mach-O `.dylib`, or
+MinGW PE `.dll` from the C compiler target. Build a host and its add-ons in
+the same output directory with matching source and interface files.
+The executable and libraries look for adjacent dependencies at runtime.
+`EXTRA_OBJS` are linked into a common `libocg_support` library in shared mode.
+
+Each library exports `ocg_module_<ModuleName>`, returning the versioned
+descriptor declared in `ocg_shared.h`. The descriptor contains the
+initializer and exported command entries. The platform linker binds
+ordinary Oberon imports. The generated C references an ABI symbol named
+with each direct import's symbol-file key, so replacing an import with an
+incompatible interface breaks the link. A loader can invoke an initializer
+multiple times and its Oberon body executes once.
+
 ### Static module and command tables
 
 When the `/b` graph includes a `ModuleInfo` module declaring both of the

@@ -29,7 +29,7 @@ TYPE
   CallDesc = RECORD prev: CallFrame; args, callee: Text;
     formal: ORB.Object; remaining: INTEGER END;
 VAR
-  WordSize*: INTEGER; pc*: LONGINT; astrobe*, mainProgram*: BOOLEAN;
+  WordSize*: INTEGER; pc*: LONGINT; astrobe*, mainProgram*, sharedBuild*: BOOLEAN;
   code: ARRAY maxCode OF Instruction;
   symbols: Symbol; types, lastType: CType; procs, lastProc, active: Proc;
   calls: CallFrame; moduleScope: ORB.Object; moduleName: ORS.Ident;
@@ -1090,16 +1090,19 @@ BEGIN i := p.first;
   END;
   IF code[p.limit].used THEN Line(C(Cat(S("ocg_L"), N(p.limit)), ":;")) END
 END Body;
-PROCEDURE CollectCommands(node: OCGBuild.Node);
+PROCEDURE CollectCommands(node: OCGBuild.Node; key: LONGINT);
   VAR p: Proc; o: ORB.Object; cmd, tail: OCGBuild.Command; hasRoot, hasLookup: BOOLEAN;
 BEGIN
-  p := procs; tail := NIL; hasRoot := FALSE; hasLookup := FALSE;
+  node.key := key; p := procs; tail := NIL; hasRoot := FALSE; hasLookup := FALSE;
   WHILE p # NIL DO o := p.obj;
     IF p.stackCheck THEN node.stackCheck := TRUE END;
     IF (o # NIL) & (o.lev = 0) THEN
       IF p.external THEN
         IF o.externalName = "pocc_module_root" THEN hasRoot := TRUE
         ELSIF o.externalName = "pocc_module_command" THEN hasLookup := TRUE END
+      ELSIF (node.name = "ModuleInfo") & o.expo & (o.name = "InstallCatalog") &
+            (o.type.nofpar = 2) & (o.type.base = ORB.noType) THEN
+        node.installCatalog := TRUE
       ELSIF o.expo & ~o.interrupt & (o.type.nofpar = 0) & (o.type.base = ORB.noType) THEN
         NEW(cmd); cmd.name := o.name;
         IF tail = NIL THEN node.commands := cmd ELSE tail.next := cmd END; tail := cmd
@@ -1109,11 +1112,15 @@ BEGIN
   node.moduleInfo := (node.name = "ModuleInfo") & hasRoot & hasLookup
 END CollectCommands;
 
-PROCEDURE CommandTables(graph: OCGBuild.Node);
-  VAR m: OCGBuild.Node; cmd: OCGBuild.Command; entry, count, start: INTEGER;
+PROCEDURE CommandTables(graph: OCGBuild.Node): BOOLEAN;
+  VAR m: OCGBuild.Node; cmd: OCGBuild.Command; entry, count, start: INTEGER; install: BOOLEAN;
 BEGIN
   m := graph;
   WHILE (m # NIL) & ~m.moduleInfo DO m := m.next END;
+  install := (m # NIL) & m.installCatalog;
+  IF sharedBuild & (m # NIL) & ~install THEN
+    ORS.Mark("shared ModuleInfo needs InstallCatalog")
+  END;
   IF m # NIL THEN
     Line(S('#include "ModuleInfo.h"'));
     m := graph;
@@ -1127,7 +1134,9 @@ BEGIN
     WHILE m # NIL DO
       start := count; cmd := m.commands;
       WHILE cmd # NIL DO INC(count); cmd := cmd.next END;
-      Out(Wrap('  {.ocg_tag = &O_ModuleInfo_ModDesc_tag, .f_name = "', S(m.name), '", .f_next = '));
+      Out(S("  {"));
+      IF ~sharedBuild THEN Out(S(".ocg_tag = &O_ModuleInfo_ModDesc_tag, ")) END;
+      Out(Wrap('.f_name = "', S(m.name), '", .f_next = '));
       INC(entry);
       IF m.next # NIL THEN Out(Wrap("&ocg_modules[", N(entry), "]")) ELSE Out(S("NULL")) END;
       Out(Wrap(", .f_cmd = ", N(start), "")); Line(Wrap(", .f_ent = ", N(count), "},"));
@@ -1144,20 +1153,54 @@ BEGIN
       END; m := m.next
     END;
     Line(S("  {NULL, NULL}")); Line(S("};"));
-    Line(S("O_ModuleInfo_Module pocc_module_root(void) { return ocg_modules; }"));
+    Line(S("O_ModuleInfo_Module pocc_module_root(void) {"));
+    IF sharedBuild THEN
+      Line(Wrap("  for (size_t i = 0; i < ", N(entry), "; ++i)"));
+      Line(S("    ocg_settag(&ocg_modules[i], &O_ModuleInfo_ModDesc_tag);"))
+    END;
+    Line(S("  return ocg_modules;")); Line(S("}"));
     Line(S("O_ModuleInfo_Command pocc_module_command(ocg_int number, O_ModuleInfo_ModuleName *name) {"));
     Line(Wrap("  if (number < 0 || number >= ", N(count), ") return NULL;"));
     Line(S("  size_t length = strlen(ocg_commands[number].name) + 1;"));
     Line(S("  memcpy(*name, ocg_commands[number].name, length);"));
     Line(S("  return ocg_commands[number].proc;")); Line(S("}"))
-  END
+  END;
+  RETURN install
 END CommandTables;
+
+(* A reference to the import's symbol-file key makes the native linker reject
+   stale interfaces before the importing module body starts. *)
+PROCEDURE SharedABI(node: OCGBuild.Node): Text;
+BEGIN RETURN Cat(Wrap("O_", S(node.name), "__abi_"),
+  Cat(N(ASH(node.key, -16) MOD 10000H), Cat(S("_"), N(node.key MOD 10000H))))
+END SharedABI;
+
+PROCEDURE SharedEntry(node: OCGBuild.Node);
+  VAR cmd: OCGBuild.Command; count: INTEGER;
+BEGIN
+  Line(S('#include "ocg_shared.h"'));
+  Line(S("static const ocg_shared_command ocg_commands[] = {"));
+  cmd := node.commands; count := 0;
+  WHILE cmd # NIL DO
+    Out(Wrap('  {"', S(cmd.name), '", '));
+    Line(C(Cat(ModulePrefix(0), S(cmd.name)), "},"));
+    INC(count); cmd := cmd.next
+  END;
+  Line(S("  {NULL, NULL}")); Line(S("};"));
+  Line(Wrap("OCG_SHARED_EXPORT const ocg_shared_module *ocg_module_", S(node.name), "(void) {"));
+  Line(S("  static const ocg_shared_module module = {"));
+  Out(Wrap('    OCG_SHARED_ABI, "', S(node.name), '", '));
+  Out(C(ModulePrefix(0), "_init, ")); Line(Wrap("", N(count), ", ocg_commands"));
+  Line(S("  };"));
+  Line(S("  return &module;")); Line(S("}"))
+END SharedEntry;
 
 PROCEDURE Close*(VAR modid: ORS.Ident; key, nofent: LONGINT; graph, node: OCGBuild.Node);
   VAR file: Files.File; name: ARRAY 80 OF CHAR; i: INTEGER;
     p: Proc; ct: CType; o: ORB.Object; s: Symbol; t: Text;
+    dependency: OCGBuild.Node; edge: OCGBuild.Edge; install: BOOLEAN;
 BEGIN active.limit := pc; Emit(S(";"));
-  IF node # NIL THEN CollectCommands(node) END;
+  IF node # NIL THEN CollectCommands(node, key) END;
   (* Derive branch labels after all fixups, including targets emitted later. *)
   FOR i := 1 TO pc-1 DO IF code[i].branch & (code[i].target > 0) THEN code[code[i].target].used := TRUE END END;
   COPY(modid, name); i := 0; WHILE name[i] # 0X DO INC(i) END;
@@ -1198,7 +1241,8 @@ BEGIN active.limit := pc; Emit(S(";"));
     END;
     ct := types;
     WHILE ct # NIL DO IF (ct.typ.form = ORB.Record) & (ct.typ.mno <= 0) THEN
-      Line(C(Cat(S("extern const ocg_type "), ct.name), "_tag;"));
+      IF sharedBuild THEN t := S("extern ocg_type ") ELSE t := S("extern const ocg_type ") END;
+      Line(C(Cat(t, ct.name), "_tag;"));
       Line(C(Cat(C(Cat(C(S("static inline void "), ""), ct.name), "_init("), C(ct.name, " *p")), ");"))
     END; ct := ct.next END;
     ct := types;
@@ -1222,6 +1266,7 @@ BEGIN active.limit := pc; Emit(S(";"));
         Line(C(Cat(S("OCG_INTERRUPT void "), IRQName(o.irq)), "(void);"))
       END; o := o.next
     END;
+    IF sharedBuild THEN Line(C(Cat(S("void "), SharedABI(node)), "(void);")) END;
     Line(C(Cat(S("void "), C(ModulePrefix(0), "_init")), "(void);"));
     Line(S("#endif")); OCGFiles.Publish(name, file)
   END;
@@ -1230,10 +1275,13 @@ BEGIN active.limit := pc; Emit(S(";"));
     Files.Set(R, file, 0); Line(C(Cat(S('#include "'), S(modid)), '.h"'));
     ct := types;
     WHILE ct # NIL DO IF (ct.typ.form = ORB.Record) & (ct.typ.mno <= 0) THEN
-      IF ct.typ.base # NIL THEN t := Wrap("&", C(TypeName(ct.typ.base), "_tag"), "") ELSE t := S("NULL") END;
+      IF (ct.typ.base # NIL) & ~sharedBuild THEN t := Wrap("&", C(TypeName(ct.typ.base), "_tag"), "")
+      ELSE t := S("NULL") END;
       t := Cat(t, C(Cat(S(", sizeof("), ct.name), ")"));
-      Line(C(Cat(C(Cat(S("const ocg_type "), ct.name), "_tag = {"), t), "};"))
+      IF sharedBuild THEN Line(C(Cat(C(Cat(S("ocg_type "), ct.name), "_tag = {"), t), "};"))
+      ELSE Line(C(Cat(C(Cat(S("const ocg_type "), ct.name), "_tag = {"), t), "};")) END
     END; ct := ct.next END;
+    IF sharedBuild THEN Line(C(Cat(S("void "), SharedABI(node)), "(void) {}")) END;
     Variables(moduleScope, NIL, FALSE);
     p := procs;
     WHILE p # NIL DO IF p.obj # NIL THEN
@@ -1268,11 +1316,29 @@ BEGIN active.limit := pc; Emit(S(";"));
         IF p.stackCheck THEN t := Cat(S("__attribute__((noinline)) "), t) END;
         Line(t); Line(S("static unsigned char state;")); Line(S("if (state) return;"));
         StackPrologue(p); Line(S("state = 1;"));
+        IF sharedBuild THEN
+          edge := node.imports;
+          WHILE edge # NIL DO
+            dependency := graph;
+            WHILE dependency.name # edge.name DO dependency := dependency.next END;
+            Line(C(SharedABI(dependency), "();")); edge := edge.next
+          END
+        END;
         o := moduleScope.next;
         WHILE o # NIL DO
           IF (o.class = ORB.Mod) & (o.dsc # ORB.system) THEN
             Line(C(Cat(C(S("O_"), ""), C(S(o(ORB.Module).orgname), "__init")), "();"))
           END; o := o.next
+        END;
+        (* A tag in another DLL has no constant address in PE/COFF C data. *)
+        IF sharedBuild THEN
+          ct := types;
+          WHILE ct # NIL DO
+            IF (ct.typ.form = ORB.Record) & (ct.typ.mno <= 0) & (ct.typ.base # NIL) THEN
+              Line(C(Cat(C(ct.name, "_tag.base = &"), TypeName(ct.typ.base)), "_tag;"))
+            END;
+            ct := ct.next
+          END
         END;
         o := moduleScope.next;
         WHILE o # NIL DO s := FindSymbol(o);
@@ -1284,10 +1350,15 @@ BEGIN active.limit := pc; Emit(S(";"));
       p := p.next
     END;
     IF mainProgram THEN
-      CommandTables(graph);
+      install := CommandTables(graph);
       Line(S("int main(void) {"));
+      IF install THEN
+        Line(S("O_ModuleInfo__init();"));
+        Line(S("O_ModuleInfo_InstallCatalog(pocc_module_root(), pocc_module_command);"))
+      END;
       Line(C(C(ModulePrefix(0), "_init"), "();"));
       Line(S("return 0;")); Line(S("}"))
+    ELSIF sharedBuild THEN SharedEntry(node)
     END;
     OCGFiles.Publish(name, file)
   END

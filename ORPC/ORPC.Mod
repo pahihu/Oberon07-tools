@@ -19,7 +19,7 @@ MODULE ORPC; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07
   VAR sym: INTEGER;   (*last symbol read*)
     dc: LONGINT;    (*data counter*)
     level, exno, version: INTEGER;
-    newSF, build: BOOLEAN;
+    newSF, build, shared: BOOLEAN;
     optionString: ARRAY 32 OF CHAR;  (*option flag*)
     expression: PROCEDURE (VAR x: ORG.Item);  (*to avoid forward reference*)
     Type: PROCEDURE (VAR type: ORB.Type; baseExpo: BOOLEAN);
@@ -1279,7 +1279,7 @@ MODULE ORPC; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07
     VAR i, core: INTEGER; armLinux: BOOLEAN; error: ARRAY 64 OF CHAR;
   BEGIN
     ORS.InitCheckOptions; ORS.errcnt := 0;
-    optionString[0] := 0X; newSF := FALSE; build := FALSE; ORG.mainProgram := FALSE; ORG.astrobe := FALSE;
+    optionString[0] := 0X; newSF := FALSE; build := FALSE; shared := FALSE; ORG.mainProgram := FALSE; ORG.sharedBuild := FALSE; ORG.astrobe := FALSE;
     core := 0; armLinux := FALSE; error := "";
     IF S.nextCh = "/" THEN
       Texts.Scan(S); Texts.Scan(S); 
@@ -1287,6 +1287,7 @@ MODULE ORPC; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07
         COPY(S.s, optionString);
         FOR i := 0 TO S.len DO 
              IF S.s[i] = "b" THEN build := TRUE
+          ELSIF S.s[i] = "d" THEN shared := TRUE
           ELSIF S.s[i] = "s" THEN newSF := TRUE
           ELSIF S.s[i] = "a" THEN ORG.astrobe := TRUE
           ELSIF S.s[i] = "m" THEN
@@ -1315,6 +1316,7 @@ MODULE ORPC; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07
       IF core # 0 THEN error := "cannot combine v5 and Cortex-M targets" END;
       core := Target.ArmV5
     END;
+    IF shared & (core # 0) & (core # Target.ArmV5) THEN error := "shared libraries require a Host target" END;
     IF error # "" THEN
       Texts.WriteString(W, error); Texts.WriteLn(W); Texts.Append(Oberon.Log, W.buf);
       INC(ORS.errcnt)
@@ -1325,14 +1327,15 @@ MODULE ORPC; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07
   PROCEDURE Build(T: Texts.Text; path, rootArg: ORS.Path);
     VAR first, p: OCGBuild.Node; i: INTEGER; options: ARRAY 26 OF BOOLEAN;
   BEGIN FOR i := 0 TO 25 DO options[i] := ORS.options[i] END; first := OCGBuild.Collect(T, path); p := first;
+    ORG.sharedBuild := shared;
     WHILE (p # NIL) & (ORS.errcnt = 0) DO
       FOR i := 0 TO 25 DO ORS.options[i] := options[i] END; newSF := TRUE;
       (* Postorder places the requested root last; only it owns C main(). *)
-      ORG.mainProgram := p.next = NIL;
+      ORG.mainProgram := (p.next = NIL) & build;
       ORS.Init(p.text, 0); Module(first, p); p := p.next
     END;
-    FOR i := 0 TO 25 DO ORS.options[i] := options[i] END; ORG.mainProgram := FALSE;
-    IF ORS.errcnt = 0 THEN OCGMake.WriteMakefile(first, rootArg, optionString) END
+    FOR i := 0 TO 25 DO ORS.options[i] := options[i] END; ORG.mainProgram := FALSE; ORG.sharedBuild := FALSE;
+    IF ORS.errcnt = 0 THEN OCGMake.WriteMakefile(first, rootArg, optionString, shared, build) END
   END Build;
 
   PROCEDURE Compile*;
@@ -1346,7 +1349,7 @@ MODULE ORPC; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07
       NEW(T); COPY(S.s, rootArg); COPY(S.s, path); ORS.ResolvePath(path); Texts.Open(T, path);
       IF T.len > 0 THEN Option(S);
         IF ORS.errcnt = 0 THEN
-          IF build THEN Build(T, path, rootArg) ELSE ORS.Init(T, 0); Module(NIL, NIL) END
+          IF build OR shared THEN Build(T, path, rootArg) ELSE ORS.Init(T, 0); Module(NIL, NIL) END
         END
       ELSE Texts.WriteString(W, S.s); Texts.WriteString(W, " not found");
         Texts.WriteLn(W); Texts.Append(Oberon.Log, W.buf); INC(ORS.errcnt)
@@ -1369,6 +1372,8 @@ MODULE ORPC; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07
     Ln; String("usage: ORPC Compile name[/options]...");
     Ln; String("options:");
     Ln; String("  /b    - translate imports; emit root main() and Module.mk");
+    Ln; String("  /d    - build Host modules as shared libraries");
+    Ln; String("  /bd   - build a Host executable with shared imports");
     Ln; String("  /a    - enable Astrobe-compatibility");
     Ln; String("  /m0 /m3 /m4 /m7 - Cortex-M target, Arm GNU Toolchain, Astrobe syntax");
     Ln; String("  /v5   - ARMv5TE Linux host target, ARM mode and soft float");

@@ -44,11 +44,76 @@ BEGIN IF ~p.listed THEN p.listed := TRUE;
     edge := edge.next
   END
 END END DependencyHeaders;
-PROCEDURE WriteMakefile*(first: OCGBuild.Node; rootArg, flags: ARRAY OF CHAR);
+PROCEDURE SharedVariables;
+BEGIN
+  Line("OCG_TRIPLE := $(shell $(CC) -dumpmachine)");
+  Line("OCG_SHARED_CFLAGS := -fPIC");
+  Line("ifneq ($(strip $(findstring mingw,$(OCG_TRIPLE))$(findstring cygwin,$(OCG_TRIPLE))),)");
+  Line("SHLIB_EXT := .dll"); Line("EXEEXT ?= .exe");
+  Line("OCG_SHARED_CFLAGS :=");
+  Line("ocg_shared_link = -shared -Wl,--export-all-symbols,--enable-runtime-pseudo-reloc");
+  Line("OCG_SHARED_SEARCH :=");
+  Line("else ifneq ($(findstring darwin,$(OCG_TRIPLE)),)");
+  Line("SHLIB_EXT := .dylib");
+  Line("ocg_shared_link = -dynamiclib -Wl,-install_name,@rpath/$(@F)");
+  Line("OCG_SHARED_SEARCH := -Wl,-rpath,@loader_path");
+  Line("else");
+  Line("SHLIB_EXT := .so");
+  Line("ocg_shared_link = -shared -Wl,-z,defs,-soname,$(@F)");
+  Line("OCG_SHARED_SEARCH := -Wl,-rpath,'$$ORIGIN'");
+  Line("endif");
+  Line("OCG_SHARED_HEADER := $(subst $(ocg_space),\$(ocg_space),$(OCG_RUNTIME_PATH))/ocg_shared.h");
+  Line("OCG_STACK_RUNTIME ?= $(filter ocg_stack_runtime.shared.o,$(OBJECTS))");
+  Line("SUPPORT_OBJS := $(EXTRA_OBJS) $(OCG_STACK_RUNTIME)");
+  Line("SUPPORT_LIB := $(if $(strip $(SUPPORT_OBJS)),libocg_support$(SHLIB_EXT))");
+  Line("ifneq ($(SUPPORT_LIB),)");
+  Line("$(SUPPORT_LIB): $(SUPPORT_OBJS)");
+  Tab; Line("$(CC) $(OCG_TARGET_FLAGS) $(LDFLAGS) $(ocg_shared_link) -o $@ $^ $(LDLIBS) $(OCG_STACK_LIBS)");
+  Line("endif")
+END SharedVariables;
+
+(* Generated headers can use types owned by a transitive import. *)
+PROCEDURE SharedImports(first, node: OCGBuild.Node);
+  VAR edge: OCGBuild.Edge; dependency: OCGBuild.Node;
+BEGIN
+  edge := node.imports;
+  WHILE edge # NIL DO
+    dependency := first;
+    WHILE dependency.name # edge.name DO dependency := dependency.next END;
+    IF ~dependency.listed THEN
+      dependency.listed := TRUE; Write(" lib"); Write(dependency.name); Write("$(SHLIB_EXT)");
+      SharedImports(first, dependency)
+    END;
+    edge := edge.next
+  END
+END SharedImports;
+
+PROCEDURE SharedRules(first: OCGBuild.Node; program: BOOLEAN);
+  VAR p, q: OCGBuild.Node;
+BEGIN
+  p := first;
+  WHILE p # NIL DO
+    q := first; WHILE q # NIL DO q.listed := FALSE; q := q.next END;
+    IF program & (p.next = NIL) THEN Write("$(TARGET)")
+    ELSE Write("lib"); Write(p.name); Write("$(SHLIB_EXT)") END;
+    Write(": "); Write(p.name); Write(".shared.o");
+    SharedImports(first, p);
+    Line(" $(SUPPORT_LIB)");
+    Tab; Write("$(CC) $(OCG_TARGET_FLAGS) $(LDFLAGS)");
+    IF ~(program & (p.next = NIL)) THEN Write(" $(ocg_shared_link)") END;
+    Line(" $(OCG_SHARED_SEARCH) -o $@ $^ $(LDLIBS)");
+    p := p.next
+  END;
+  Line("%.shared.o: %.c");
+  Tab; Line("$(CC) $(CPPFLAGS) $(OCG_RUNTIME_CPPFLAGS) $(OCG_TARGET_FLAGS) -I$(call ocg_shell_quote,$(OCG_RUNTIME_PATH)) $(CFLAGS) $(OCG_SHARED_CFLAGS) -MMD -MP -c $< -o $@")
+END SharedRules;
+
+PROCEDURE WriteMakefile*(first: OCGBuild.Node; rootArg, flags: ARRAY OF CHAR; shared, program: BOOLEAN);
   VAR p, q, root: OCGBuild.Node; name: ARRAY 80 OF CHAR;
-    exe: ARRAY 256 OF CHAR; arg: ARRAY 320 OF CHAR;
+    exe: ARRAY 256 OF CHAR; arg: ARRAY 320 OF CHAR; objSuffix: ARRAY 12 OF CHAR;
     file: Files.File; i, j: INTEGER; stack: BOOLEAN;
 BEGIN IF first # NIL THEN
+  IF shared THEN objSuffix := ".shared.o" ELSE objSuffix := ".o" END;
   root := first; stack := root.stackCheck;
   WHILE root.next # NIL DO root := root.next; stack := stack OR root.stackCheck END;
   stack := stack & (Target.Cortex = 0);
@@ -81,7 +146,9 @@ BEGIN IF first # NIL THEN
       Line("LDFLAGS ?= -nostartfiles --specs=nosys.specs -Wl,--gc-sections");
       Line("LDSCRIPT ?="); Line("STARTUP_OBJS ?="); Line("ASFLAGS ?=")
     END;
-    Line("CPPFLAGS ?="); Line("LDLIBS ?= -lm"); Line("EXEEXT ?="); Line("EXTRA_OBJS ?=");
+    Line("CPPFLAGS ?="); Line("LDLIBS ?= -lm");
+    IF ~shared THEN Line("EXEEXT ?=") END;
+    Line("EXTRA_OBJS ?=");
     Line("OCG_RUNTIME_DIR ?= .");
     Line("OCG_RUNTIME_PATH := $(value OCG_RUNTIME_DIR)");
     Line("ifeq ($(strip $(OCG_RUNTIME_PATH)),)");
@@ -100,41 +167,49 @@ BEGIN IF first # NIL THEN
     arg[i] := '"'; INC(i); arg[i] := "/"; INC(i); j := 0;
     WHILE flags[j] # 0X DO arg[i] := flags[j]; INC(i); INC(j) END; arg[i] := 0X;
     Write("ROOT_ARGUMENT := "); Quoted(arg); Ln;
-    Write("TARGET := "); Write(root.name); Line("$(EXEEXT)");
+
     Write("MODULES :="); p := first;
     WHILE p # NIL DO Write(" "); Write(p.name); p := p.next END; Ln;
-    Line("OBJECTS := $(addsuffix .o,$(MODULES))");
+    Write("OBJECTS := $(addsuffix "); Write(objSuffix); Line(",$(MODULES))");
     IF stack THEN
-      Line("OBJECTS += ocg_stack_runtime.o");
+      Write("OBJECTS += ocg_stack_runtime"); Line(objSuffix);
       Line("OCG_STACK_LIBS ?= $(if $(findstring linux,$(shell $(CC) -dumpmachine)),-pthread)");
-      Line("ocg_stack_runtime.o: $(subst $(ocg_space),\$(ocg_space),$(OCG_RUNTIME_PATH))/host/stack.c $(OCG_RUNTIME_DEP)");
-      Tab; Line("$(CC) $(CPPFLAGS) $(OCG_RUNTIME_CPPFLAGS) $(OCG_TARGET_FLAGS) -I$(call ocg_shell_quote,$(OCG_RUNTIME_PATH)) $(CFLAGS) -MMD -MP -c $(call ocg_shell_quote,$(OCG_RUNTIME_PATH)/host/stack.c) -o $@")
+      Write("ocg_stack_runtime"); Write(objSuffix); Line(": $(subst $(ocg_space),\$(ocg_space),$(OCG_RUNTIME_PATH))/host/stack.c $(OCG_RUNTIME_DEP)");
+      Tab; Line("$(CC) $(CPPFLAGS) $(OCG_RUNTIME_CPPFLAGS) $(OCG_TARGET_FLAGS) -I$(call ocg_shell_quote,$(OCG_RUNTIME_PATH)) $(CFLAGS) $(OCG_SHARED_CFLAGS) -MMD -MP -c $(call ocg_shell_quote,$(OCG_RUNTIME_PATH)/host/stack.c) -o $@")
     END;
+    IF shared THEN SharedVariables END;
+    Write("TARGET := ");
+    IF shared & ~program THEN Write("lib"); Write(root.name); Line("$(SHLIB_EXT)")
+    ELSE Write(root.name); Line("$(EXEEXT)") END;
     Line("DEPS := $(OBJECTS:.o=.d) $(patsubst %.o,%.d,$(filter %.o,$(EXTRA_OBJS) $(STARTUP_OBJS)))");
     Write("SOURCES :="); p := first;
     WHILE p # NIL DO Write(" "); Path(p.path); p := p.next END; Ln; Ln;
     Line(".PHONY: all clean clobber"); Line("all: $(TARGET)"); Ln;
-    Write("$(TARGET): $(OBJECTS) $(EXTRA_OBJS) "); Write(name);
-    IF Target.Cortex # 0 THEN Write(" $(LDSCRIPT) $(STARTUP_OBJS)") END; Ln;
-    IF Target.Cortex # 0 THEN
-      Tab; Line('@test -n "$(LDSCRIPT)" || { echo "Set LDSCRIPT to your MCU linker script and STARTUP_OBJS to startup/vector objects"; exit 1; }');
-      Tab; Line("$(CC) $(OCG_TARGET_FLAGS) $(LDFLAGS) -T$(call ocg_shell_quote,$(LDSCRIPT)) -o $@ $(OBJECTS) $(STARTUP_OBJS) $(EXTRA_OBJS) $(LDLIBS)")
+    IF shared THEN SharedRules(first, program)
     ELSE
-      Tab; Write("$(CC) $(OCG_TARGET_FLAGS) $(LDFLAGS) -o $@ $(OBJECTS) $(EXTRA_OBJS) $(LDLIBS)");
-      IF stack THEN Write(" $(OCG_STACK_LIBS)") END; Ln
-    END; Ln;
-    Line("%.o: %.c");
-    Tab; Line("$(CC) $(CPPFLAGS) $(OCG_RUNTIME_CPPFLAGS) $(OCG_TARGET_FLAGS) -I$(call ocg_shell_quote,$(OCG_RUNTIME_PATH)) $(CFLAGS) -MMD -MP -MF $(@:.o=.d) -MT $@ -c $< -o $@"); Ln;
-    IF Target.Cortex # 0 THEN
-      Line("%.o: %.S");
-      Tab; Line("$(CC) $(CPPFLAGS) $(OCG_TARGET_FLAGS) $(ASFLAGS) -MMD -MP -MF $(@:.o=.d) -MT $@ -c $< -o $@"); Ln;
-      Line("%.o: %.s");
-      Tab; Line("$(CC) $(OCG_TARGET_FLAGS) $(ASFLAGS) -c $< -o $@"); Ln
+      Write("$(TARGET): $(OBJECTS) $(EXTRA_OBJS) "); Write(name);
+      IF Target.Cortex # 0 THEN Write(" $(LDSCRIPT) $(STARTUP_OBJS)") END; Ln;
+      IF Target.Cortex # 0 THEN
+        Tab; Line('@test -n "$(LDSCRIPT)" || { echo "Set LDSCRIPT to your MCU linker script and STARTUP_OBJS to startup/vector objects"; exit 1; }');
+        Tab; Line("$(CC) $(OCG_TARGET_FLAGS) $(LDFLAGS) -T$(call ocg_shell_quote,$(LDSCRIPT)) -o $@ $(OBJECTS) $(STARTUP_OBJS) $(EXTRA_OBJS) $(LDLIBS)")
+      ELSE
+        Tab; Write("$(CC) $(OCG_TARGET_FLAGS) $(LDFLAGS) -o $@ $(OBJECTS) $(EXTRA_OBJS) $(LDLIBS)");
+        IF stack THEN Write(" $(OCG_STACK_LIBS)") END; Ln
+      END; Ln;
+      Line("%.o: %.c");
+      Tab; Line("$(CC) $(CPPFLAGS) $(OCG_RUNTIME_CPPFLAGS) $(OCG_TARGET_FLAGS) -I$(call ocg_shell_quote,$(OCG_RUNTIME_PATH)) $(CFLAGS) -MMD -MP -MF $(@:.o=.d) -MT $@ -c $< -o $@"); Ln;
+      IF Target.Cortex # 0 THEN
+        Line("%.o: %.S");
+        Tab; Line("$(CC) $(CPPFLAGS) $(OCG_TARGET_FLAGS) $(ASFLAGS) -MMD -MP -MF $(@:.o=.d) -MT $@ -c $< -o $@"); Ln;
+        Line("%.o: %.s");
+        Tab; Line("$(CC) $(OCG_TARGET_FLAGS) $(ASFLAGS) -c $< -o $@"); Ln
+      END;
     END;
     p := first;
     WHILE p # NIL DO
       q := first; WHILE q # NIL DO q.listed := FALSE; q := q.next END;
-      Write(p.name); Write(".o: "); Write(p.name); Write(".c $(OCG_RUNTIME_DEP)");
+      Write(p.name); Write(objSuffix); Write(": "); Write(p.name); Write(".c $(OCG_RUNTIME_DEP)");
+      IF shared THEN Write(" $(OCG_SHARED_HEADER)") END;
       DependencyHeaders(first, p); Ln; p := p.next
     END; Ln;
     Line("# A source edit retranslates the graph; identical C/H files keep their timestamps.");
@@ -147,7 +222,8 @@ BEGIN IF first # NIL THEN
     p := first;
     WHILE p # NIL DO Path(p.path); Line(":"); p := p.next END; Ln;
     Line("-include $(DEPS)"); Ln;
-    Line("clean:"); Tab; Line("$(RM) $(OBJECTS) $(DEPS) $(TARGET)");
+    Line("clean:"); Tab; Write("$(RM) $(OBJECTS) $(DEPS) $(TARGET)");
+    IF shared THEN Write(" $(addprefix lib,$(addsuffix $(SHLIB_EXT),$(MODULES))) $(SUPPORT_LIB)") END; Ln;
     Ln; Line("clobber: clean");
     Tab; Line("$(RM) $(addsuffix .c,$(MODULES)) $(addsuffix .h,$(MODULES)) $(addsuffix .csmb,$(MODULES)) $(addsuffix .pos,$(MODULES))");
     OCGFiles.Publish(name, file)
