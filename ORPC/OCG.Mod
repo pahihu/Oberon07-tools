@@ -265,12 +265,20 @@ BEGIN MakeConstItem(x, ORB.realType, Target.RealBits(val));
   x.e := Invoke("ocg_real", N(x.a), NIL)
 END MakeRealItem;
 PROCEDURE MakeStringItem*(VAR x: Item; len: LONGINT);
-  VAR i: INTEGER; t: Text;
+  VAR i, byte: INTEGER; t: Text; escape: ARRAY 5 OF CHAR;
 BEGIN MakeConstItem(x, ORB.strType, 0); x.b := len; x.a := ORD(ORS.str[0]);
-  t := S("((uint8_t[]){"); i := 0;
-  WHILE i < len DO IF i > 0 THEN t := C(t, ",") END;
-    t := Cat(t, N(ORD(ORS.str[i]))); INC(i) END;
-  x.e := C(t, "})"); x.length := N(len)
+  (*C string literals have static storage, including when used with SYSTEM.ADR.
+    The Oberon length is explicit, so C's extra terminating zero is ignored.*)
+  t := S('((const uint8_t *)"'); i := 0;
+  escape[0] := 5CX; escape[4] := 0X;
+  WHILE i < len DO
+    byte := ORD(ORS.str[i]);
+    escape[1] := CHR(ORD("0") + byte DIV 64);
+    escape[2] := CHR(ORD("0") + byte DIV 8 MOD 8);
+    escape[3] := CHR(ORD("0") + byte MOD 8);
+    t := C(t, escape); INC(i)
+  END;
+  x.e := C(t, '")'); x.length := N(len)
 END MakeStringItem;
 PROCEDURE MakeItem*(VAR x: Item; obj: ORB.Object; curlev: LONGINT);
   VAR p: Symbol;
@@ -827,7 +835,7 @@ PROCEDURE Bit*(VAR x, y: Item);
 BEGIN x.e := Invoke("ocg_bit", x.e, y.e); x.mode := Reg END Bit;
 PROCEDURE Adr*(VAR x: Item);
 BEGIN
-  IF x.type.form = ORB.Array THEN
+  IF (x.type.form = ORB.Array) OR (x.type.form = ORB.String) THEN
     (* Open arrays are already C pointers. Fixed arrays decay to pointers. *)
     x.e := Invoke("ocg_address", x.e, NIL)
   ELSE x.e := Invoke("ocg_address", Wrap("&(", x.e, ")"), NIL) END;

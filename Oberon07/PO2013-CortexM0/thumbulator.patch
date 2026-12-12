@@ -1,0 +1,168 @@
+diff --git a/fenster.h b/fenster.h
+index eafb886..7efe9ed 100644
+--- a/fenster.h
++++ b/fenster.h
+@@ -56,6 +56,7 @@ struct fenster {
+   int x;
+   int y;
+   int mouse;
++  unsigned int buttons; /* bits 0–2 are left, middle and right */
+   /* Optional press callbacks for text bytes and numbered mouse buttons. */
+   void (*on_key)(int key, int x, int y);
+   void (*on_button)(int button, int x, int y);
+@@ -196,14 +197,20 @@ FENSTER_API int fenster_loop(struct fenster *f) {
+       CGPoint xy = msg(CGPoint, ev, "locationInWindow");
+       f->x = (int)xy.x;
+       f->y = f->height - 1 - (int)xy.y;
+-      if (type == 1 || type == 3 || type == 25) {
+-        NSUInteger button = msg(NSUInteger, ev, "buttonNumber");
+-        if (button == 0) f->mouse = 1;
+-        if (f->on_button)
+-          f->on_button(button == 0 ? 1 : button == 1 ? 3 :
+-                       button == 2 ? 2 : (int)button + 1, f->x, f->y);
++      if (type == 1 || type == 2 || type == 3 || type == 4 ||
++          type == 25 || type == 26) {
++        NSUInteger native_button = msg(NSUInteger, ev, "buttonNumber");
++        int button = native_button == 0 ? 1 : native_button == 1 ? 3 :
++                     native_button == 2 ? 2 : (int)native_button + 1;
++        int down = type == 1 || type == 3 || type == 25;
++        if (button >= 1 && button <= 3) {
++          unsigned int mask = 1u << (button - 1);
++          if (down) f->buttons |= mask;
++          else f->buttons &= ~mask;
++          f->mouse = (f->buttons & 1) != 0;
++        }
++        if (down && f->on_button) f->on_button(button, f->x, f->y);
+       }
+-      if (type == 2) f->mouse = 0;
+       break;
+     }
+     case 10: case 11: { /* Key down/up. */
+@@ -259,19 +266,28 @@ static LRESULT CALLBACK fenster_wndproc(HWND hwnd, UINT msg, WPARAM wParam,
+   case WM_LBUTTONDOWN:
+   case WM_MBUTTONDOWN:
+   case WM_RBUTTONDOWN:
+-    f->x = (short)LOWORD(lParam);
+-    f->y = (short)HIWORD(lParam);
+-    if (msg == WM_LBUTTONDOWN) f->mouse = 1;
+-    if (f->on_button)
+-      f->on_button(msg == WM_LBUTTONDOWN ? 1 : msg == WM_MBUTTONDOWN ? 2 : 3,
+-                   f->x, f->y);
+-    break;
+   case WM_LBUTTONUP:
+-    f->mouse = 0;
+-    break;
++  case WM_MBUTTONUP:
++  case WM_RBUTTONUP:
+   case WM_MOUSEMOVE:
+     f->x = (short)LOWORD(lParam);
+     f->y = (short)HIWORD(lParam);
++    f->buttons = ((wParam & MK_LBUTTON) ? 1u : 0u) |
++                 ((wParam & MK_MBUTTON) ? 2u : 0u) |
++                 ((wParam & MK_RBUTTON) ? 4u : 0u);
++    f->mouse = (f->buttons & 1) != 0;
++    if (msg == WM_LBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_RBUTTONDOWN) {
++      SetCapture(hwnd);
++      if (f->on_button)
++        f->on_button(msg == WM_LBUTTONDOWN ? 1 : msg == WM_MBUTTONDOWN ? 2 : 3,
++                     f->x, f->y);
++    } else if (f->buttons == 0 && GetCapture() == hwnd) {
++      ReleaseCapture();
++    }
++    break;
++  case WM_CAPTURECHANGED:
++    f->buttons = 0;
++    f->mouse = 0;
+     break;
+   case WM_MOUSEWHEEL:
+     if (f->on_button) {
+@@ -414,6 +430,11 @@ FENSTER_API int fenster_loop(struct fenster *f) {
+     case ButtonPress:
+     case ButtonRelease:
+       f->mouse = (ev.type == ButtonPress);
++      if (ev.xbutton.button >= 1 && ev.xbutton.button <= 3) {
++        unsigned int mask = 1u << (ev.xbutton.button - 1);
++        if (ev.type == ButtonPress) f->buttons |= mask;
++        else f->buttons &= ~mask;
++      }
+       f->x = ev.xbutton.x;
+       f->y = ev.xbutton.y;
+       if (ev.type == ButtonPress && f->on_button)
+diff --git a/memory-mapped-io.md b/memory-mapped-io.md
+index 6a27d46..07de990 100644
+--- a/memory-mapped-io.md
++++ b/memory-mapped-io.md
+@@ -47,6 +47,7 @@ The guest drives the modem by polling the UART registers.
+ | `0xE0000044` | Read | Consumes an ESP-AT response byte when RX is ready. |
+ | `0xE0000048` | Read | Bit 0 signals RX-ready. Bit 1 signals TX-ready. |
+ | `0xE000004C` | Read | Returns host Unix seconds as a 32-bit word. |
++| `0xE0000050` | Read | Returns host monotonic milliseconds modulo 2³². |
+
+ ## SysTick and CPUID
+
+@@ -77,7 +78,13 @@ with the first row at the top and a 15 MiB allocation limit.
+ | --- | --- | --- |
+ | `0xE2000000`–`0xE2EFFFFF` | Read/write | Framebuffer aperture. Reads outside the allocated buffer return zero and writes there are ignored. |
+ | `0xE2F00000` | Read/write | Framebuffer query selector. |
+-| `0xE2F00010` | Read | Returns the width for selector 1, the height for selector 2, or zero for any other selector. |
++| `0xE2F00010` | Read | Returns width (1), height (2), live pointer capability (3, value 1), a pointer snapshot button mask (4), or its X (5) and Y (6) coordinates. Other selectors return zero. |
++
++Read selector 4 first to sample the pointer. The mask includes held buttons
++and presses since the previous sample, so a press and release between samples
++is visible once. Bits 0, 1 and 2 represent left, middle and right. The signed
++snapshot coordinates are relative to the upper-left corner. When a transient
++press is sampled with no buttons still held, they give the last press position.
+
+ ## Disk images
+
+diff --git a/thumbulator.c b/thumbulator.c
+index cc39065..4547b96 100644
+--- a/thumbulator.c
++++ b/thumbulator.c
+@@ -1040,6 +1040,8 @@ int input_char(int c, EvtType typ, int X, int Y)
+ #if HAVE_FENSTER
+ static struct fenster window;
+ static uint32_t last_frame;
++static unsigned int mouse_presses;
++static int press_x, press_y, sampled_x, sampled_y;
+
+ static void fb_key(int key, int x, int y)
+ {
+@@ -1048,6 +1050,11 @@ static void fb_key(int key, int x, int y)
+
+ static void fb_button(int button, int x, int y)
+ {
++    if (button >= 1 && button <= 3) {
++        mouse_presses |= 1u << (button - 1);
++        press_x = x;
++        press_y = y;
++    }
+     input_char(128 + button, EvtButton, x, y);
+ }
+
+@@ -1630,6 +1637,7 @@ if (DBUG) fprintf(stderr, "%08x\n", data);
+                 case ESP_AT_RX: return esp_at_read();
+                 case ESP_AT_STATUS: return esp_at_status();
+                 case HOST_SECONDS: return (unsigned int)time(NULL);
++                case PERIPH_START + 0x50: return esp_milliseconds();
+                 case 0xE2F00000: /* frame buffer port */
+                 {
+                     return fb_port;
+@@ -1639,6 +1647,17 @@ if (DBUG) fprintf(stderr, "%08x\n", data);
+                     switch (fb_port) {
+                     case 1: data = fb_width; break;
+                     case 2: data = fb_height; break;
++                    case 3: data = 1; break; /* live pointer capability */
++#if HAVE_FENSTER
++                    case 4: /* Snapshot, including clicks between polls. */
++                        sampled_x = mouse_presses && !window.buttons ? press_x : window.x;
++                        sampled_y = mouse_presses && !window.buttons ? press_y : window.y;
++                        data = window.buttons | mouse_presses;
++                        mouse_presses = 0;
++                        break;
++                    case 5: data = (unsigned int)sampled_x; break;
++                    case 6: data = (unsigned int)sampled_y; break;
++#endif
+                     }
+                     return(data);
+                 }
