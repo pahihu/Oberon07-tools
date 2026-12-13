@@ -5,6 +5,11 @@ OCG_RUNTIME_DIR ?= $(abspath ../../ORPC)
 CROSS_COMPILE ?= arm-none-eabi-
 THUMBULATOR ?= thumbulator
 PYTHON ?= python3
+CROSS_HOST_CC ?= gcc
+CROSS_HOST_FLAGS ?= -m32
+CROSS_HOST_RUN ?=
+CROSS_HOST_CPPFLAGS ?=
+CROSS_HOST_LDFLAGS ?=
 CFLAGS ?= -Os -g -std=gnu11 -ffunction-sections -fdata-sections -fno-strict-aliasing
 BASE_IMAGE ?= ../riscw/RISC-8.3.2020.img.gz
 
@@ -15,13 +20,39 @@ RUNTIME = $(abspath board.h)
 LDSCRIPT = $(abspath thumbulator.ld)
 RUNTIME_HEADERS = $(OCG_RUNTIME_DIR)/ocg_runtime.h $(OCG_RUNTIME_DIR)/ocg_cortex.h
 
-.PHONY: all firmware image run test-native test-boot clean
+.PHONY: all firmware image run cross-compiler bootstrap-native test-native test-boot test-cross clean
 all: firmware image
 firmware: build/disk.stamp
 image: build/PO2013M0.img
 
 build build/native-test:
 	mkdir -p $@
+
+CROSS_SOURCES = $(wildcard cross/*.Mod) ORS.Mod ORB.Mod ORP.Mod ORG.Mod Thumb.Mod
+
+build/cross/CrossCompile.mk: $(CROSS_SOURCES) ../PO2013/Texts.Mod.txt Makefile $(wildcard $(ORPC))
+	mkdir -p "$(@D)"
+	cp $(CROSS_SOURCES) "$(@D)/"
+	cp ../PO2013/Texts.Mod.txt "$(@D)/Texts.Mod"
+	cd "$(@D)" && "$(ORPC)" Compile CrossCompile.Mod/bav5
+	touch "$@"
+
+cross-compiler: build/cross/CrossCompile
+
+build/cross/CrossCompile: build/cross/CrossCompile.mk cross/host_files.c $(RUNTIME_HEADERS)
+	$(MAKE) -C "$(@D)" -f CrossCompile.mk OCG_RUNTIME_DIR="$(OCG_RUNTIME_DIR)" \
+	    CC="$(CROSS_HOST_CC)" OCG_TARGET_FLAGS="$(CROSS_HOST_FLAGS)" \
+	    CPPFLAGS="-I. $(CROSS_HOST_CPPFLAGS)" LDFLAGS="$(CROSS_HOST_LDFLAGS)" \
+	    EXTRA_OBJS=host_files.o VPATH="$(CURDIR)/cross"
+
+BOOTSTRAP_MODULES = Thumb.Mod Input.Mod
+bootstrap-native: build/bootstrap/native.stamp
+
+build/bootstrap/native.stamp: build/cross/CrossCompile $(BOOTSTRAP_MODULES) Makefile
+	mkdir -p "$(@D)"
+	cd "$(@D)" && printf '%s\n' $(foreach source,$(BOOTSTRAP_MODULES),"$(CURDIR)/$(source)") | \
+	    $(CROSS_HOST_RUN) "$(abspath build/cross/CrossCompile)"
+	touch "$@"
 
 # Separate translation directories keep the two ORPC command catalogs and
 # generated symbols independent, including during parallel builds.
@@ -58,9 +89,13 @@ run: all
 test-native: build/native-test/NativeSmoke.bin
 	$(PYTHON) -B tests/native-smoke.py "$(THUMBULATOR)" "$(BASE_IMAGE)" "$<"
 
+test-cross: build/native-test/NativeSmoke.bin build/cross/CrossCompile
+	$(PYTHON) -B tests/native-smoke.py "$(THUMBULATOR)" "$(BASE_IMAGE)" "$<" \
+	    $(CROSS_HOST_RUN) "$(abspath build/cross/CrossCompile)"
+
 test-boot: all
 	$(PYTHON) -B tests/disk-boot.py "$(THUMBULATOR)" build/IPL.bin "$(BASE_IMAGE)"
 
 clean:
 	@test ! -d build || find build -maxdepth 1 -type f ! -name '*.img' -delete
-	$(RM) -r build/native-test build/disk-objects
+	$(RM) -r build/native-test build/disk-objects build/cross build/bootstrap

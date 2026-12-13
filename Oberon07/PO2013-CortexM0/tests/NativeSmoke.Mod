@@ -141,8 +141,27 @@ MODULE NativeSmoke;
   BEGIN NEW(T); Texts.Open(T, ""); Oberon.OpenLog(T)
   END InitLog;
 
+  PROCEDURE CheckCrossBuild;
+  BEGIN
+    IF Files.Old("CrossCheck.rm0") # NIL THEN
+      Expect("CrossCheck.Run", 0);
+      ASSERT(Native.Free("CrossCheck") = 0);
+      ASSERT(Native.Free("CrossDep") = 0);
+      ASSERT(Native.Free("Input") = 0);
+      ASSERT(Native.Free("Thumb") = 0);
+      Compile("Thumb.Mod"); Compile("Input.Mod");
+      Compile("CrossDep.Mod"); Compile("CrossCheck.Mod");
+      Expect("CrossCheck.Run", 0);
+      ASSERT(Native.Free("CrossCheck") = 0);
+      ASSERT(Native.Free("CrossDep") = 0);
+      ASSERT(Native.Free("Input") = 0);
+      ASSERT(Native.Free("Thumb") = 0);
+      Print("Host-built Thumb, Input and cross-module calls PASS")
+    END
+  END CheckCrossBuild;
+
 BEGIN
-  InitLog; FillTable; CheckImportLimit; CheckCaseLimit;
+  InitLog; CheckCrossBuild; FillTable; CheckImportLimit; CheckCaseLimit;
   StoreDep(FALSE);
   StoreDemo;
   Compile("NativeDep.Mod"); Compile("NativeDemo.Mod");

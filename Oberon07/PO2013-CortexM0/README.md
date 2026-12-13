@@ -51,6 +51,37 @@ transfers. `BASE_IMAGE` can select another compressed SD image with the same
 layout. Subsequent builds update the packaged system files in the compact
 image while preserving other files. `make clean` preserves the image.
 
+## Host bootstrap compiler
+
+`make bootstrap-native` builds the host compiler and produces
+`Thumb.rm0`, `Input.rm0` and their `.m0s` symbol files in `build/bootstrap`.
+The bootstrap needs ORPC and a compiler with a 32-bit host C ABI. On x86-64
+Linux, the default is GCC with `-m32` and the 32-bit C development libraries.
+Set `CROSS_HOST_CC` and `CROSS_HOST_FLAGS` for another 32-bit host toolchain.
+Set `CROSS_HOST_RUN=qemu-i386` if the host needs an emulator to execute i386
+binaries.
+
+ORPC builds the host executable from the same `ORS`, `ORB`, `ORP`, `ORG` and
+`Thumb` sources used by the on-disk compiler. Only the host file, font and
+desktop adapters are specific to the cross-compiler. Its generated code uses
+the native Oberon calling convention and record layout.
+
+To compile other modules, run the compiler in the output directory and pass
+one source path per line on standard input, in dependency order. The compiler
+reads imports from the `.m0s` files in that directory and stops at the first
+compilation error.
+
+```sh
+make cross-compiler
+mkdir -p build/objects
+cd build/objects
+printf '%s\n' ../../Thumb.Mod ../../Input.Mod | ../cross/CrossCompile
+```
+
+The desktop image still boots with the existing `.sm0` system modules.
+The native bootstrap objects are staged separately while the remaining
+desktop modules and the `Modules.bin` interface are ported to the native ABI.
+
 ## Desktop and compiler
 
 Use the middle button to run a command in the initial `CortexM.Tool` viewer,
@@ -142,6 +173,9 @@ Run these targets with the patched Thumbulator on X11 or Xvfb.
   It also fills all 55 native module slots, exercises imported data at offsets
   above 64 KiB, and checks calls over 4,096 halfwords apart and export indices
   above 255.
+- `test-cross` loads host-built `.rm0` objects on Thumbulator, including the
+  real `Thumb` and `Input` modules. It then rebuilds them on disk and compares
+  every object and symbol file byte for byte.
 
 ```sh
 make test-native test-boot THUMBULATOR=/absolute/path/to/thumbulator

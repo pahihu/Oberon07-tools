@@ -34,16 +34,16 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.1 *)
   PROCEDURE EmitADCSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(m DIV 8 = 0, 20);
-    ASSERT(dn DIV 8 = 0, 21);
+    ASSERT(m DIV 8 = 0);
+    ASSERT(dn DIV 8 = 0);
     code[pc] := 4140H + m * 8 + dn; INC(pc)
   END EmitADCSR;
 
   (* A6.7.2 *)
   PROCEDURE EmitADDSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, im: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
     IF im DIV 8 = 0 THEN
       code[pc] := 1C00H + im * 40H + n * 8 + d; INC(pc)
     ELSIF (im DIV 100H = 0) & (d = n) THEN
@@ -55,19 +55,19 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.3, encoding T1 *)
   PROCEDURE EmitADDSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, m: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(m DIV 8 = 0, 22);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 1800H + m * 40H + n * 8 + d; INC(pc)
   END EmitADDSR;
 
   (* A6.7.3, encoding T2 *)
   PROCEDURE EmitADDR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn IN {0..12,14..15}, 20);
-    ASSERT(m IN {0..12,14..15}, 21);
-    ASSERT(~((dn = PC) & (m = PC)), 22);
-    ASSERT(dn # PC, 23);
+    ASSERT(dn IN {0..12,14..15});
+    ASSERT(m IN {0..12,14..15});
+    ASSERT(~((dn = PC) & (m = PC)));
+    ASSERT(dn # PC);
     code[pc] := 4400H + dn DIV 8 * 80H + m * 8 + dn MOD 8; INC(pc)
   END EmitADDR;
 
@@ -75,11 +75,11 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE EmitADDSPIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, im: INTEGER);
   BEGIN
     IF d = SP THEN
-      ASSERT(im DIV 80H = 0, 20);
+      ASSERT(im DIV 80H = 0);
       code[pc] := 0B000H + im; INC(pc)
     ELSE
-      ASSERT(d DIV 8 = 0, 21);
-      ASSERT(im DIV 100H = 0, 22);
+      ASSERT(d DIV 8 = 0);
+      ASSERT(im DIV 100H = 0);
       code[pc] := 0A800H + d * 100H + im; INC(pc)
     END
   END EmitADDSPIm;
@@ -87,13 +87,13 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.5 *)
   PROCEDURE EmitADDSPR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m: INTEGER);
   BEGIN
-    ASSERT(d DIV 10H = 0, 20);
-    ASSERT(m DIV 10H = 0, 21);
+    ASSERT(d DIV 10H = 0);
+    ASSERT(m DIV 10H = 0);
     IF d = SP THEN
       code[pc] := 4485H + m * 8; INC(pc)
     ELSE
-      ASSERT(d = m, 22);
-      ASSERT(d # PC, 22);
+      ASSERT(d = m);
+      ASSERT(d # PC);
       code[pc] := 4468H + d DIV 8 * 80H + d MOD 8; INC(pc)
     END
   END EmitADDSPR;
@@ -101,50 +101,50 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.7 *)
   PROCEDURE EmitANDSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 4000H + m * 8 + dn; INC(pc)
   END EmitANDSR;
 
   (* A6.7.8 *)
   PROCEDURE EmitASRSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m, im: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
-    ASSERT(im DIV 32 = 0, 22);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
+    ASSERT(im DIV 32 = 0);
     code[pc] := 1000H + im * 40H + m * 8 + d; INC(pc)
   END EmitASRSIm;
 
   (* A6.7.9 *)
   PROCEDURE EmitASRSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 4100H + m * 8 + dn; INC(pc)
   END EmitASRSR;
 
   (* A6.7.10, encoding T1 *)
   PROCEDURE EmitBC* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; cond, im: INTEGER);
   BEGIN
-    ASSERT(cond IN {0..13}, 20);
-    ASSERT(im >= -128, 21);
-    ASSERT(im <= 127, 22);
+    ASSERT(cond IN {0..13});
+    ASSERT(im >= -128);
+    ASSERT(im <= 127);
     code[pc] := 0D000H + cond * 100H + im MOD 100H; INC(pc)
   END EmitBC;
 
   (* A6.7.10, encoding T2 *)
   PROCEDURE EmitB* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; im: INTEGER);
   BEGIN
-    ASSERT(im >= -1024, 21);
-    ASSERT(im <= 1023, 22);
+    ASSERT(im >= -1024);
+    ASSERT(im <= 1023);
     code[pc] := 0E000H + im MOD 800H; INC(pc)
   END EmitB;
 
   (* A6.7.11 *)
   PROCEDURE EmitBICSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 4380H + m * 8 + dn; INC(pc)
   END EmitBICSR;
 
@@ -153,29 +153,35 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
     RETURN ((S * 1000000H + (J1 + S + 1) MOD 2 * 800000H + (J2 + S + 1) MOD 2 * 400000H + imm10 * 1000H + imm11 * 2) * 80H) DIV 80H
   END DecodeBLabel24;
 
-  PROCEDURE EncodeBLabel24* (off: INTEGER; (*OUT*)VAR S, imm10, J1, J2, imm11: INTEGER);
-    VAR test: INTEGER;
+  PROCEDURE BranchBits(off: INTEGER): INTEGER;
+    VAR S, imm10, J1, J2, imm11: INTEGER;
   BEGIN
-    ASSERT(off * 2 >= -16777216, 20);
-    ASSERT(off * 2 <= 16777214, 21);
+    ASSERT((off >= -8388608) & (off <= 8388607));
     imm11 := off MOD 800H;
     imm10 := off DIV 800H MOD 400H;
     S := off DIV 800000H MOD 2;
     J1 := (off DIV 400000H + S + 1) MOD 2;
     J2 := (off DIV 200000H + S + 1) MOD 2;
+    ASSERT(off * 2 = DecodeBLabel24(S, imm10, J1, J2, imm11));
+    RETURN (J1 * 2000H + J2 * 800H + imm11) * 10000H + S * 400H + imm10
+  END BranchBits;
 
-    off := off * 2;
-    test := DecodeBLabel24(S, imm10, J1, J2, imm11);
-    ASSERT(off = test, 100)
+  PROCEDURE EncodeBLabel24* (off: INTEGER; (*OUT*)VAR S, imm10, J1, J2, imm11: INTEGER);
+    VAR bits: INTEGER;
+  BEGIN
+    bits := BranchBits(off);
+    S := bits DIV 400H MOD 2; imm10 := bits MOD 400H;
+    J1 := bits DIV 20000000H MOD 2; J2 := bits DIV 8000000H MOD 2;
+    imm11 := bits DIV 10000H MOD 800H
   END EncodeBLabel24;
 
   (* A6.7.13 *)
   PROCEDURE EmitBL* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; off: INTEGER);
-    VAR S, imm10, J1, J2, imm11: INTEGER;
+    VAR bits: INTEGER;
   BEGIN
-    EncodeBLabel24(off, S, imm10, J1, J2, imm11);
-    code[pc] := 0F000H + S * 400H + imm10; INC(pc);
-    code[pc] := 0D000H + J1 * 2000H + J2 * 800H + imm11; INC(pc)
+    bits := BranchBits(off);
+    code[pc] := 0F000H + bits MOD 10000H; INC(pc);
+    code[pc] := 0D000H + bits DIV 10000H; INC(pc)
   END EmitBL;
 
   PROCEDURE DecodeBL* (c: INTEGER): INTEGER;
@@ -187,7 +193,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
     END IsBL;
 
   BEGIN
-    ASSERT(IsBL(c), 20);
+    ASSERT(IsBL(c));
     imm11 := c DIV 10000H MOD 800H;
     J2 := c DIV 8000000H MOD 2;
     J1 := c DIV 20000000H MOD 2;
@@ -199,43 +205,43 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.14 *)
   PROCEDURE EmitBLX* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; m: INTEGER);
   BEGIN
-    ASSERT(m IN {0..14}, 20);
+    ASSERT(m IN {0..14});
     code[pc] := 4780H + m * 8; INC(pc)
   END EmitBLX;
 
   (* A6.7.15 *)
   PROCEDURE EmitBX* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; m: INTEGER);
   BEGIN
-    ASSERT(m IN {0..14}, 20);
+    ASSERT(m IN {0..14});
     code[pc] := 4700H + m * 8; INC(pc)
   END EmitBX;
 
   (* A6.7.17 *)
   PROCEDURE EmitCMPIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; n, im: INTEGER);
   BEGIN
-    ASSERT(n DIV 8 = 0, 20);
-    ASSERT(im DIV 100H = 0, 21);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(im DIV 100H = 0);
     code[pc] := 2800H + n * 100H + im; INC(pc)
   END EmitCMPIm;
 
   (* A6.7.23 *)
   PROCEDURE EmitEORSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(m DIV 8 = 0, 20);
-    ASSERT(dn DIV 8 = 0, 21);
+    ASSERT(m DIV 8 = 0);
+    ASSERT(dn DIV 8 = 0);
     code[pc] := 4040H + m * 8 + dn; INC(pc)
   END EmitEORSR;
 
   (* A6.7.26 *)
   PROCEDURE EmitLDRIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
+    ASSERT(t DIV 8 = 0);
     IF n = SP THEN
-      ASSERT(im DIV 100H = 0, 21);
+      ASSERT(im DIV 100H = 0);
       code[pc] := 9800H + t * 100H + im; INC(pc)
     ELSE
-      ASSERT(n DIV 8 = 0, 22);
-      ASSERT(im DIV 32 = 0, 23);
+      ASSERT(n DIV 8 = 0);
+      ASSERT(im DIV 32 = 0);
       code[pc] := 6800H + im * 40H + n * 8 + t; INC(pc)
     END
   END EmitLDRIm;
@@ -243,93 +249,93 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.28 *)
   PROCEDURE EmitLDRR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(m DIV 8 = 0, 22);
+    ASSERT(t DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 5800H + m * 40H + n * 8 + t; INC(pc)
   END EmitLDRR;
 
   (* A6.7.29 *)
   PROCEDURE EmitLDRBIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(im DIV 32 = 0, 22);
+    ASSERT(t DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(im DIV 32 = 0);
     code[pc] := 7800H + im * 40H + n * 8 + t; INC(pc)
   END EmitLDRBIm;
 
   (* A6.7.30 *)
   PROCEDURE EmitLDRBR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(m DIV 8 = 0, 22);
+    ASSERT(t DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 5C00H + m * 40H + n * 8 + t; INC(pc)
   END EmitLDRBR;
 
   (* A6.7.35 *)
   PROCEDURE EmitLSLSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m, im: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
-    ASSERT(im IN {1..31}, 22);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
+    ASSERT(im IN {1..31});
     code[pc] := im * 40H + m * 8 + d; INC(pc)
   END EmitLSLSIm;
 
   (* A6.7.36 *)
   PROCEDURE EmitLSLSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 4080H + m * 8 + dn; INC(pc)
   END EmitLSLSR;
 
   (* A6.7.37 *)
   PROCEDURE EmitLSRSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m, im: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
-    ASSERT(im DIV 32 = 0, 22);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
+    ASSERT(im DIV 32 = 0);
     code[pc] := 800H + im * 40H + m * 8 + d; INC(pc)
   END EmitLSRSIm;
 
   (* A6.7.38 *)
   PROCEDURE EmitLSRSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 40C0H + m * 8 + dn; INC(pc)
   END EmitLSRSR;
 
   (* A6.7.39 *)
   PROCEDURE EmitMOVSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, im: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(im DIV 100H = 0, 21);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(im DIV 100H = 0);
     code[pc] := 2000H + d * 100H + im; INC(pc)
   END EmitMOVSIm;
 
   (* A6.7.40, encoding T2 *)
   PROCEDURE EmitMOVSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := m * 8 + d; INC(pc)
   END EmitMOVSR;
 
   (* A6.7.44 *)
   PROCEDURE EmitMULSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dm, n: INTEGER);
   BEGIN
-    ASSERT(dm DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
+    ASSERT(dm DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
     code[pc] := 4340H + n * 8 + dm; INC(pc)
   END EmitMULSR;
 
   (* A6.7.45 *)
   PROCEDURE EmitMVNSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 43C0H + m * 8 + d; INC(pc)
   END EmitMVNSR;
 
@@ -342,8 +348,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.48 *)
   PROCEDURE EmitORRSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 4300H + m * 8 + dn; INC(pc)
   END EmitORRSR;
 
@@ -351,8 +357,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE EmitPOP* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; regs: SET);
     VAR P: INTEGER;
   BEGIN
-    ASSERT(regs * {8..14,16..31} = {}, 20);
-    ASSERT(regs # {}, 21);
+    ASSERT(regs * {8..14,16..31} = {});
+    ASSERT(regs # {});
     IF PC IN regs THEN EXCL(regs, PC); P := 1 ELSE P := 0 END;
     code[pc] := 0BC00H + P * 100H + ORDSET(regs); INC(pc)
   END EmitPOP;
@@ -361,8 +367,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE EmitPUSH* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; regs: SET);
     VAR M: INTEGER;
   BEGIN
-    ASSERT(regs * {8..13,15..31} = {}, 20);
-    ASSERT(regs # {}, 21);
+    ASSERT(regs * {8..13,15..31} = {});
+    ASSERT(regs # {});
     IF LR IN regs THEN EXCL(regs, LR); M := 1 ELSE M := 0 END;
     code[pc] := 0B400H + M * 100H + ORDSET(regs); INC(pc)
   END EmitPUSH;
@@ -370,37 +376,37 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.54 *)
   PROCEDURE EmitRORSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 41C0H + m * 8 + dn; INC(pc)
   END EmitRORSR;
 
   (* A6.7.55 *)
   PROCEDURE EmitRSBS0* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
     code[pc] := 4240H + n * 8 + d; INC(pc)
   END EmitRSBS0;
 
   (* A6.7.56 *)
   PROCEDURE EmitSBCSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
   BEGIN
-    ASSERT(dn DIV 8 = 0, 20);
-    ASSERT(m DIV 8 = 0, 21);
+    ASSERT(dn DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 4180H + m * 8 + dn; INC(pc)
   END EmitSBCSR;
 
   (* A6.7.59 *)
   PROCEDURE EmitSTRIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
+    ASSERT(t DIV 8 = 0);
     IF n = SP THEN
-      ASSERT(im DIV 100H = 0, 21);
+      ASSERT(im DIV 100H = 0);
       code[pc] := 9000H + t * 100H + im; INC(pc)
     ELSE
-      ASSERT(n DIV 8 = 0, 22);
-      ASSERT(im DIV 32 = 0, 23);
+      ASSERT(n DIV 8 = 0);
+      ASSERT(im DIV 32 = 0);
       code[pc] := 6000H + im * 40H + n * 8 + t; INC(pc)
     END
   END EmitSTRIm;
@@ -408,35 +414,35 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.60 *)
   PROCEDURE EmitSTRR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(m DIV 8 = 0, 22);
+    ASSERT(t DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 5000H + m * 40H + n * 8 + t; INC(pc)
   END EmitSTRR;
 
   (* A6.7.61 *)
   PROCEDURE EmitSTRBIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(im DIV 32 = 0, 22);
+    ASSERT(t DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(im DIV 32 = 0);
     code[pc] := 7000H + im * 40H + n * 8 + t; INC(pc)
   END EmitSTRBIm;
 
   (* A6.7.62 *)
   PROCEDURE EmitSTRBR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
   BEGIN
-    ASSERT(t DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(m DIV 8 = 0, 22);
+    ASSERT(t DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 5400H + m * 40H + n * 8 + t; INC(pc)
   END EmitSTRBR;
 
   (* A6.7.65 *)
   PROCEDURE EmitSUBSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, im: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
     IF im DIV 8 = 0 THEN
       code[pc] := 1E00H + im * 40H + n * 8 + d; INC(pc)
     ELSIF (im DIV 100H = 0) & (d = n) THEN
@@ -448,23 +454,23 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   (* A6.7.66 *)
   PROCEDURE EmitSUBSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, m: INTEGER);
   BEGIN
-    ASSERT(d DIV 8 = 0, 20);
-    ASSERT(n DIV 8 = 0, 21);
-    ASSERT(m DIV 8 = 0, 22);
+    ASSERT(d DIV 8 = 0);
+    ASSERT(n DIV 8 = 0);
+    ASSERT(m DIV 8 = 0);
     code[pc] := 1A00H + m * 40H + n * 8 + d; INC(pc)
   END EmitSUBSR;
 
   (* A6.7.67 *)
   PROCEDURE EmitSUBSPIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; imm7: INTEGER);
   BEGIN
-    ASSERT(imm7 DIV 80H = 0, 20);
+    ASSERT(imm7 DIV 80H = 0);
     code[pc] := 0B080H + imm7; INC(pc)
   END EmitSUBSPIm;
 
   (* A6.7.68 *)
   PROCEDURE EmitSVC* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; im: INTEGER);
   BEGIN
-    ASSERT(im DIV 100H = 0, 20);
+    ASSERT(im DIV 100H = 0);
     code[pc] := 0DF00H + im; INC(pc)
   END EmitSVC;
 

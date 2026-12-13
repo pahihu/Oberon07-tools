@@ -1,10 +1,16 @@
 MODULE Input;  (*Thumbulator console keyboard and live Fenster pointer*)
   IMPORT SYSTEM;
   CONST console = 0E0000004H; ready = 0E0000008H; event = 0E0000010H;
+    query = 0E2F00000H; response = 0E2F00010H;
   VAR width, height, pending: INTEGER;
     waiting: BOOLEAN;
 
-  PROCEDURE Position ["po_mouse"](VAR hostButtons, x, y: INTEGER);
+  PROCEDURE Position(VAR hostButtons, x, y: INTEGER);
+  BEGIN
+    SYSTEM.PUT(query, 4); SYSTEM.GET(response, hostButtons);
+    SYSTEM.PUT(query, 5); SYSTEM.GET(response, x);
+    SYSTEM.PUT(query, 6); SYSTEM.GET(response, y)
+  END Position;
 
   PROCEDURE Available*(): INTEGER;
     VAR status, kind: INTEGER;
