@@ -115,10 +115,17 @@ an ABI bridge. The RISC5 compiler and `.rsc` objects are available through the
 RISC5 target. The original `System.Tool` on disk still contains commands
 specific to that target.
 
-The on-disk compiler retains the inherited ARMv6-M backend limits, including
-type-only `CASE`, 15 imports per module, and a 32-module runtime table.
-Imported data references must fit the backend's relocation encodings. Native
-assertions return to the desktop and report their source positions.
+The loader supports 55 resident native modules. Each module can import up to
+15 other modules, plus `SYSTEM`. `CASE` supports type dispatch.
+
+The compiler emits version 2 of `.rm0`. It relocates static data, procedure
+addresses and type descriptors using full-width addresses or export indices.
+Direct calls use the architectural Thumb `BL` range. The loader still accepts
+version 1 objects with their original relocation encodings. Version 1
+references that use the module table can only address its first 32 slots.
+Recompile those objects to make them independent of the slot assignment.
+
+Native assertions return to the desktop and report their source positions.
 The ARMv6-M guest objects execute with the same memory privileges as the
 desktop.
 
@@ -132,6 +139,9 @@ Run these targets with the patched Thumbulator on X11 or Xvfb.
 - `test-native` exercises procedure calls and procedure values, data and type
   imports, allocation across garbage collection, REAL arithmetic, import-key
   rejection, trap recovery, unload and reload, and object-format rejection.
+  It also fills all 55 native module slots, exercises imported data at offsets
+  above 64 KiB, and checks calls over 4,096 halfwords apart and export indices
+  above 255.
 
 ```sh
 make test-native test-boot THUMBULATOR=/absolute/path/to/thumbulator
