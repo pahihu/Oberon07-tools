@@ -302,7 +302,7 @@ MODULE O7B;	(*NW 25.6.2014  / 1.3.2019  in Oberon-07*)
 			IF (t.mno > 0) & (obj # NIL) THEN	(*re-export, output name*)
 				mod := topScope.next;
 				WHILE (mod # NIL) & (mod.lev # t.mno) DO mod := mod.next END ;
-				IF mod # NIL THEN Files.WriteString(R, mod(Module).orgname); Files.WriteLInt(R, mod.val); Files.WriteString(R, obj.name)
+				IF mod # NIL THEN Files.WriteString(R, mod(Module).orgname); Files.WriteInt(R, mod.val); Files.WriteString(R, obj.name)
 				ELSE ORS.Mark("re-export not found"); Write(R, 0)
 				END
 			ELSE Write(R, 0)
@@ -319,8 +319,8 @@ MODULE O7B;	(*NW 25.6.2014  / 1.3.2019  in Oberon-07*)
 		F := RedirFiles.New(filename);
 		IF F # NIL THEN
 			Files.Set(R, F, 0);
-			Files.WriteLInt(R, 0); (*placeholder*)
-			Files.WriteLInt(R, 0); (*placeholder for key to be inserted at the end*)
+			Files.WriteInt(R, 0); (*placeholder*)
+			Files.WriteInt(R, 0); (*placeholder for key to be inserted at the end*)
 			Files.WriteString(R, modid); Write(R, versionkey);
 			obj := topScope.next;
 			WHILE obj # NIL DO
@@ -338,7 +338,7 @@ MODULE O7B;	(*NW 25.6.2014  / 1.3.2019  in Oberon-07*)
 						Write(R, 0)
 					ELSIF obj.class = Const THEN
 						IF obj.type.form = Proc THEN Files.WriteNum(R, obj.exno)
-						ELSIF obj.type.form = Real THEN Files.WriteLInt(R, obj.val)
+						ELSIF obj.type.form = Real THEN Files.WriteInt(R, obj.val)
 						ELSE Files.WriteNum(R, obj.val)
 						END
 					ELSIF obj.class = Var THEN Files.WriteNum(R, obj.exno)
@@ -354,7 +354,7 @@ MODULE O7B;	(*NW 25.6.2014  / 1.3.2019  in Oberon-07*)
 			IF F1 # NIL THEN Files.Set(R1, F1, 4); Files.ReadInt(R1, oldkey) ELSE oldkey := sum+1 END ;
 			IF sum # oldkey THEN
 				IF newSF OR (F1 = NIL) THEN
-					key := sum; newSF := TRUE; Files.Set(R, F, 4); Files.WriteLInt(R, sum); Files.Register(F)	(*insert checksum*)
+					key := sum; newSF := TRUE; Files.Set(R, F, 4); Files.WriteInt(R, sum); Files.Register(F)	(*insert checksum*)
 				ELSE ORS.Mark("new symbol file inhibited")
 				END
 			ELSE newSF := FALSE; key := sum

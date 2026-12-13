@@ -24,7 +24,9 @@ MODULE O7ARMv6MLinker;
 		INTEGER = Sys.Integer;
 		BYTE = CHAR;
 
-	CONST versionkey = 1X; MT = 6; SB = 3;
+	CONST versionkey = 1X; wideVersion = 2X; MT = 6; SB = 3;
+		maxModules = 55; maxImports = 15;
+		staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3;
 		trace = FALSE;
 
 	TYPE Module = POINTER TO ModDesc;
@@ -35,18 +37,22 @@ MODULE O7ARMv6MLinker;
 			name: ModuleName;
 			next: Module;
 			key, num: INTEGER;
+			format: CHAR;
 			data: INTEGER; (* address, relative to mem, bytes *)
 			strs: INTEGER; (* address, relative to data, bytes *)
 			code: INTEGER; (* address, relative to flash start, halfwords *)
 			entries: POINTER TO ARRAY OF INTEGER;
 				entriesLen: INTEGER;
-			imports: ARRAY 16 OF Module;
+			imports: ARRAY maxImports OF Module;
+			importCount: INTEGER;
 			body: INTEGER;
 			typeds: POINTER TO ARRAY OF INTEGER;
 				typedsLen: INTEGER;
 			strings: POINTER TO ARRAY OF INTEGER;
 				stringsLen: INTEGER;
-			fixorgT: INTEGER;
+			fixorgT, codeFix: INTEGER;
+			codeLen, dataLen, typeFixCount: INTEGER;
+			typeFix: POINTER TO ARRAY OF INTEGER;
 			nPtrs: INTEGER; (* number of pointer references *)
 			ptr: INTEGER (* address, relative to flash start, halfwords *)
 		END;
@@ -64,7 +70,8 @@ MODULE O7ARMv6MLinker;
 
 	VAR
 		root: Module;
-		modules: ARRAY 100H OF Module;
+		modules: ARRAY maxModules OF Module;
+		loading: INTEGER;
 		flash: ARRAY 200000H DIV 2 OF INTEGER; flashW: INTEGER;
 		memW: INTEGER; (* bytes *)
 		nPtrs: INTEGER;
@@ -153,12 +160,12 @@ MODULE O7ARMv6MLinker;
 		VAR mod, impmod: Module;
 			i, n, key, impkey, mno, nofimps, size: INTEGER;
 			u, v, w: INTEGER; (*addresses*)
-			ch: CHAR;
+			ch, format: CHAR;
 			fixorgP, fixorgD: INTEGER;
 			disp, adr, inst, pno, vno, dest, offset: INTEGER;
 			name1, impname: ModuleName;
 			F: Files.File; R: Files.Rider;
-			import: ARRAY 16 OF Module;
+			import: ARRAY maxImports OF Module;
 			a, b: INTEGER;
 			op: INTEGER; (* 0: LW, 1: LB, 2: ADDS, 3: SW, 4: SB *)
 			ok: BOOLEAN;
@@ -166,17 +173,23 @@ MODULE O7ARMv6MLinker;
 		WHILE (mod # NIL) & ~CmpStr(name, mod.name) DO mod := mod.next END;
 		IF mod = NIL THEN (*load*)
 			Check(name);
+			IF loading >= maxModules THEN error(12, name) END;
 			IF res = 0 THEN F := ThisFile(name) ELSE F := NIL END;
 				IF F # NIL THEN
 					Files.Set(R, F, 0); Files.ReadString(R, name1);
 					Files.ReadInt(R, key); Files.Read(R, ch);
 					Files.ReadInt(R, size); importing := name1;
-					IF ch = versionkey THEN
+					format := ch;
+					IF (format = versionkey) OR (format = wideVersion) THEN
 						Files.ReadString(R, impname); (*imports*)
 						WHILE (impname[0] # 0X) & (res = 0) DO
 							Files.ReadInt(R, impkey);
-							Load(impname, impmod);
-							import[nofimps] := impmod; importing := name1;
+							IF nofimps < maxImports THEN
+								INC(loading); Load(impname, impmod); DEC(loading);
+								IF res = 0 THEN import[nofimps] := impmod END
+							ELSE error(4, name1)
+							END;
+							importing := name1;
 							IF res = 0 THEN
 							IF impmod.key = impkey THEN INC(nofimps)
 							ELSE error(3, name1); imported := impname
@@ -186,9 +199,10 @@ MODULE O7ARMv6MLinker;
 					END
 				ELSE error(2, name1)
 			END
-		ELSE error(1, name(*$*))
+		ELSIF res = 0 THEN error(1, name(*$*))
 		END;
 
+		IF (res = 0) & (root # NIL) & (root.num >= maxModules-1) THEN error(12, name) END;
 		IF res = 0 THEN NEW(mod); mod.next := root;
 			IF root = NIL THEN mod.num := 0
 			ELSE mod.num := root.num + 1
@@ -197,7 +211,8 @@ MODULE O7ARMv6MLinker;
 		END;
 
 		IF res = 0 THEN (*read file*)
-			COPY(name, mod.name); mod.key := key;
+			COPY(name, mod.name); mod.key := key; mod.format := format;
+			mod.importCount := nofimps;
 			mod.data := memW;
 			modules[mod.num] := mod;
 
@@ -229,6 +244,7 @@ MODULE O7ARMv6MLinker;
 					DEC(n)
 				END;
 
+			mod.dataLen := memW - mod.data;
 			(* program *)
 				IF ODD(flashW) THEN
 					(* align, required for modules with
@@ -239,6 +255,8 @@ MODULE O7ARMv6MLinker;
 				mod.code := flashW;
 				(* program code *)
 					Files.ReadInt(R, n);
+					IF (n < 0) OR (n > LEN(flash)-flashW) THEN error(8, name); RETURN END;
+					mod.codeLen := n;
 					WHILE n > 0 DO Files.ReadInt(R, w);
 						flash[flashW] := w; INC(flashW);
 						DEC(n)
@@ -284,9 +302,18 @@ MODULE O7ARMv6MLinker;
 					INC(nPtrs)
 				END;
 
-			Files.ReadInt(R, fixorgP);
-			Files.ReadInt(R, fixorgD);
-			Files.ReadInt(R, mod.fixorgT);
+			IF format = versionkey THEN
+				Files.ReadInt(R, fixorgP); Files.ReadInt(R, fixorgD);
+				Files.ReadInt(R, mod.fixorgT)
+			ELSE
+				Files.ReadInt(R, mod.codeFix); Files.ReadInt(R, mod.typeFixCount);
+				IF (mod.typeFixCount < 0) OR (mod.typeFixCount > mod.typedsLen) THEN
+					error(4, name)
+				ELSIF mod.typeFixCount > 0 THEN
+					NEW(mod.typeFix, 3 * mod.typeFixCount);
+					FOR i := 0 TO 3*mod.typeFixCount-1 DO Files.ReadInt(R, mod.typeFix[i]) END
+				END
+			END;
 
 			(* entry point *)
 				Files.ReadInt(R, w); ASSERT(w MOD 4 = 0, 100);
@@ -296,7 +323,7 @@ MODULE O7ARMv6MLinker;
 			IF ch # "O" THEN (* corrupted file *) mod := NIL; error(4, name(*$*)) END
 		END;
 
-		IF res = 0 THEN
+		IF (res = 0) & (format = versionkey) THEN
 
 			(* fixup of BL *)
 				adr := mod.code + fixorgP;
@@ -330,9 +357,12 @@ MODULE O7ARMv6MLinker;
 
 					IF mno = 0 THEN (* global *)
 						i := adr DIV 4;
-						ARMv6M.EmitLDRIm(flash, i, a, MT, mod.num)
+						IF mod.num < 32 THEN ARMv6M.EmitLDRIm(flash, i, a, MT, mod.num)
+						ELSE error(11, name); RETURN
+						END
 					ELSE (* import *)
 						impmod := mod.imports[mno-1]; v := impmod.num;
+						IF v >= 32 THEN error(11, name); RETURN END;
 						i := adr DIV 4; ARMv6M.EmitLDRIm(flash, i, a, MT, v);
 
 						inst := flash[adr DIV 4 + 1];
@@ -591,8 +621,73 @@ MODULE O7ARMv6MLinker;
 
 	PROCEDURE StrIm0 (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
 	BEGIN
-		ARMv6M.EmitSTRIm(code, pc, t, n, im)
+		IF im < 32 THEN ARMv6M.EmitSTRIm(code, pc, t, n, im)
+		ELSE
+			MovIm0(code, pc, 2, im * 4);
+			ARMv6M.EmitSTRR(code, pc, t, n, 2)
+		END
 	END StrIm0;
+
+	PROCEDURE Resolve(mod: Module; bank: INTEGER; VAR value: INTEGER): Module;
+		VAR owner: Module;
+	BEGIN
+		owner := mod;
+		IF bank # 0 THEN
+			IF (bank < 1) OR (bank > mod.importCount) THEN RETURN NIL END;
+			owner := mod.imports[bank-1];
+			IF (value < 0) OR (value >= owner.entriesLen) THEN RETURN NIL END;
+			value := owner.entries[value]
+		END;
+		RETURN owner
+	END Resolve;
+
+	PROCEDURE LinkWide(mod: Module; ramBase: INTEGER): BOOLEAN;
+		VAR owner: Module; site, marker, prev, bank, kind, value, i, address: INTEGER;
+	BEGIN
+		site := mod.codeFix;
+		WHILE site # 0 DO
+			IF (site < 0) OR (site >= mod.codeLen-1) THEN RETURN FALSE END;
+			i := mod.code + site;
+			marker := flash[i]; prev := marker MOD 10000H;
+			bank := marker DIV 10000H MOD 16; kind := marker DIV 100000H;
+			value := flash[i+1]; owner := Resolve(mod, bank, value);
+			IF ((prev # 0) & (prev >= site-1)) OR (kind < 0) OR (kind > importedCall) OR
+					(owner = NIL) OR (value < 0) THEN RETURN FALSE END;
+			IF kind <= importedData THEN
+				IF (kind = staticBase) & ((bank # 0) OR (value # 0)) OR
+						(kind = importedData) & ((bank = 0) OR (value > owner.dataLen)) THEN
+					RETURN FALSE
+				END;
+				address := ramBase + owner.data + value
+			ELSE
+				IF (value MOD 4 # 0) OR (value DIV 4 >= owner.codeLen) THEN RETURN FALSE END;
+				address := owner.code + value DIV 4
+			END;
+			IF kind = importedCall THEN
+				address := address - i - 2;
+				IF (address < -800000H) OR (address >= 800000H) THEN RETURN FALSE END;
+				ARMv6M.EmitBL(flash, i, address)
+			ELSE
+				IF ODD(site) THEN RETURN FALSE END;
+				IF kind = procedureAddress THEN address := target.flashStart + address * 2 + 1 END;
+				flash[i] := address MOD 10000H; flash[i+1] := address DIV 10000H MOD 10000H
+			END;
+			site := prev
+		END;
+		prev := 0;
+		FOR i := 0 TO mod.typeFixCount-1 DO
+			site := mod.typeFix[3*i]; bank := mod.typeFix[3*i+1]; value := mod.typeFix[3*i+2];
+			owner := Resolve(mod, bank, value);
+			IF (owner = NIL) OR (site <= prev) OR (site >= mod.typedsLen) OR
+					(mod.typeds[site] # 0) OR (value < 0) OR
+					(value MOD 4 # 0) OR (value DIV 4 >= owner.typedsLen) THEN RETURN FALSE END;
+			mod.typeds[site] := ramBase + owner.data + value; prev := site
+		END;
+		FOR i := mod.code TO mod.code+mod.codeLen-1 DO
+			IF (flash[i] < 0) OR (flash[i] >= 10000H) THEN RETURN FALSE END
+		END;
+		RETURN TRUE
+	END LinkWide;
 
 	PROCEDURE Link1 ((*IN*) VAR name: ARRAY OF CHAR);
 		VAR MTOrg, StkOrg, i, j: INTEGER;
@@ -609,6 +704,14 @@ MODULE O7ARMv6MLinker;
 
 		(* initial SP *)
 			StkOrg := MTOrg - (nPtrs + 1) * 4 - memW;
+			IF StkOrg <= target.SRAMStart THEN error(7, name); RETURN END;
+			mod := root;
+			WHILE mod # NIL DO
+				IF (mod.format = wideVersion) & ~LinkWide(mod, StkOrg) THEN
+					error(4, mod.name); RETURN
+				END;
+				mod := mod.next
+			END;
 			flash[0] := StkOrg MOD 10000H;
 			flash[1] := StkOrg DIV 10000H MOD 10000H;
 
@@ -787,7 +890,7 @@ MODULE O7ARMv6MLinker;
 				IF S.class = Texts.Name THEN
 					Texts.WriteString(W, "linking "); Texts.WriteString(W, S.s); Texts.WriteString(W, " ");
 
-					root := NIL;
+					root := NIL; loading := 0;
 					flashW := target.flashOrg DIV 2;
 					memW := 0;
 					nPtrs := 0;
@@ -860,6 +963,8 @@ MODULE O7ARMv6MLinker;
 					| 8: Texts.WriteString(W, "end of flash")
 					| 9: Texts.WriteString(W, "write HEX failed")
 					| 10: Texts.WriteString(W, "write BIN failed")
+					| 11: Texts.WriteString(W, "recompile legacy module for wide module table: "); Texts.WriteString(W, importing)
+					| 12: Texts.WriteString(W, "too many linked modules (limit 55): "); Texts.WriteString(W, importing)
 					END;
 					Texts.WriteLn(W)
 				END

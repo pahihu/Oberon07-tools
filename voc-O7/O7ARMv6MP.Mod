@@ -230,14 +230,17 @@ MODULE O7ARMv6MP; (*N. Wirth 1.7.97 / 8.2.2020	Oberon compiler for RISC in Obero
 	END Parameter;
 
 	PROCEDURE ParamList (VAR x: ORG.Item);
-		VAR n: INTEGER; par: ORB.Object;
-	BEGIN par := x.type.dsc; n := 0;
+		VAR n, offset: INTEGER; par: ORB.Object; stack: BOOLEAN;
+	BEGIN par := x.type.dsc; n := 0; offset := 0;
+		stack := ORG.ReserveArgs(x.type);
 		IF sym # ORS.rparen THEN
 			Parameter(par); n := 1;
+			IF stack THEN ORG.SaveArg(offset) END;
 			WHILE sym <= ORS.comma DO
 				Check(ORS.comma, "comma?");
 				IF par # NIL THEN par := par.next END;
-				INC(n); Parameter(par)
+				INC(n); Parameter(par);
+				IF stack THEN ORG.SaveArg(offset) END
 			END;
 			Check(ORS.rparen, ") missing")
 		ELSE ORS.Get(sym);
@@ -920,6 +923,17 @@ MODULE O7ARMv6MP; (*N. Wirth 1.7.97 / 8.2.2020	Oberon compiler for RISC in Obero
 		END
 	END Import;
 
+	PROCEDURE CheckImports;
+		VAR obj: ORB.Object; n: INTEGER;
+	BEGIN
+		obj := ORB.topScope.next; n := 0;
+		WHILE (obj # NIL) & (obj.class = ORB.Mod) DO
+			IF obj.dsc # ORB.system THEN INC(n) END;
+			obj := obj.next
+		END;
+		IF n > ORG.maxImports THEN ORS.Mark("too many imported modules") END
+	END CheckImports;
+
 	PROCEDURE Module;
 		VAR key: LONGINT;
 	BEGIN Texts.WriteString(W, "  compiling "); ORS.Get(sym);
@@ -938,7 +952,7 @@ MODULE O7ARMv6MP; (*N. Wirth 1.7.97 / 8.2.2020	Oberon compiler for RISC in Obero
 				WHILE sym = ORS.comma DO ORS.Get(sym); Import END;
 				Check(ORS.semicolon, "; missing")
 			END;
-			ORG.Open(version); Declarations(dc); ORG.SetDataSize((dc + 3) DIV 4 * 4);
+			CheckImports; ORG.Open(version); Declarations(dc); ORG.SetDataSize((dc + 3) DIV 4 * 4);
 			WHILE sym = ORS.procedure DO ProcedureDecl; Check(ORS.semicolon, "no ;") END;
 			ORG.Header;
 			IF sym = ORS.begin THEN ORS.Get(sym); StatSequence END;

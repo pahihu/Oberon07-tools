@@ -95,4 +95,38 @@ Example run:
 
 ***
 
+## `voc-O7` ARMv6-M compiler and linker
+
+Rebuild `O7ARMv6MP` and `O7ARMv6MLinker` together. The compiler emits
+version 2 `.a6m` objects. These carry full 32-bit relocation operands for
+imported data and procedure/type export indices. The linker resolves imports
+at their final RAM or flash addresses. Imported data can lie beyond 64 KiB,
+export indices can exceed 255, and relocation chains can span more than
+4,096 Thumb halfwords. The target's RAM and flash sizes and the Thumb `BL`
+instruction range still apply.
+
+A linked image can contain up to 55 modules, including the root and its
+transitive dependencies. Each object supports up to 15 imports, including
+implicit imports used for re-exported types. `CASE` remains type-only.
+
+The backend also handles long local branches and stack frames beyond Thumb's
+immediate-offset range. Calls stage argument evaluation on the stack, then use
+the existing register convention for up to five argument words and pass larger
+argument blocks on the stack.
+
+The updated linker accepts version 1 objects within their original encoding
+limits. Recompile a version 1 module if a data reference in it needs a module
+table slot of 32 or higher. Version 2 objects require the updated linker.
+Regenerate symbol files if their producer used the wrong host word size.
+
+For example, from `voc-O7/` after the host tools are built, compile and
+link the bundled `MicroIEEE754` module:
+
+```sh
+./O7ARMv6MP Compile MicroIEEE754.Mod.txt
+./O7ARMv6MLinker Link LPC4088 MicroIEEE754
+```
+
+***
+
 **NOTE**: Don't forget the excellent [Astrobe for RISC5](https://www.astrobe.com/RISC5/), otherwise here is the code. Good luck!

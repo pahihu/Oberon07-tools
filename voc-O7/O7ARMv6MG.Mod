@@ -52,7 +52,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
 		MT = 6; SB = 7; SP = ARMv6M.SP; LNK = ARMv6M.LR;
 
-		maxCode = 8000; maxStrx = 2400; maxTD = 160; C24 = 1000000H;
+		maxCode = 30000; maxStrx = 2400; maxTD = 160; C24 = 1000000H;
+		wideVersion = 2; branchWords = 3; maxImports* = 15;
+		staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3;
 		Reg = 10; RegI = 11; Cond = 12;	(*internal item modes*)
 
 	(*frequently used opcodes*)	U = 2000H; V = 1000H;
@@ -86,7 +88,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 		RH: LONGINT;	(*available registers R[0] ... R[H-1]*)
 		curSB: LONGINT;	(*current static base in SB*)
 		frame: LONGINT;	(*frame offset changed in SaveRegs and RestoreRegs*)
-		fixorgP, fixorgD, fixorgT: LONGINT;	 (*origins of lists of locations to be fixed up by loader*)
+		codeFix, relocationEnd, typeFixCount: INTEGER;
+		typeFix: ARRAY maxTD OF RECORD site, bank, entry: INTEGER END;
 		check: BOOLEAN;	(*emit run-time checks*)
 		version: INTEGER;	(* 0 = RISC-0, 1 = RISC-5 *)
 
@@ -162,10 +165,6 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 		RETURN c DIV 800H = 5
 	END IsCMPIm;
 
-	PROCEDURE RemoveRedundantCmp;
-	BEGIN
-		IF (pc >= 2) & ~ARMv6M.IsLThumb32(armcode[pc - 2]) & IsCMPIm(armcode[pc - 1]) THEN DEC(pc) END
-	END RemoveRedundantCmp;
 
 	(* op # Mov: R.a := R.b op R.c; op = Mov: R.a := R.c *)
 	(* S=1: change NZCV according R.a after *)
@@ -190,8 +189,6 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 			ASSERT(c DIV 10H = 0, 24);
 
 			INCL(RM, a);
-
-			IF ~((op IN {Add,Sub}) & u) THEN RemoveRedundantCmp END;
 
 			CASE op MOD 10H OF Mov: (* R.a := R.c *)
 				ASSERT(~v, 100);
@@ -490,8 +487,6 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 				INCL(RM, a)
 			END;
 
-			RemoveRedundantCmp;
-
 			op := op MOD 10H;
 			IF op IN {Lsl,Asr,Ror} THEN
 				IF im = 0 THEN
@@ -560,8 +555,15 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 				| Add: (* R.a := R.b + im *)
 					IF (ER(a) DIV 8 = 0) & (ER(b) DIV 8 = 0) & ((im DIV 8 = 0) OR (im DIV 100H = 0) & (a = b)) THEN
 						ARMv6M.EmitADDSIm(armcode, pc, ER(a), ER(b), im)
-					ELSIF (b = SP) & (im MOD 4 = 0) THEN
-						ARMv6M.EmitADDSPIm(armcode, pc, ER(a), im DIV 4);
+					ELSIF (a = SP) & (b = SP) & (im MOD 4 = 0) THEN
+						WHILE im >= 508 DO ARMv6M.EmitADDSPIm(armcode, pc, SP, 127); DEC(im, 508) END;
+						IF im # 0 THEN ARMv6M.EmitADDSPIm(armcode, pc, SP, im DIV 4) END
+					ELSIF b = SP THEN
+						IF (im MOD 4 = 0) & (im >= 0) & (im < 1024) THEN
+							ARMv6M.EmitADDSPIm(armcode, pc, ER(a), im DIV 4)
+						ELSE
+							MovIm(0, a, im); ARMv6M.EmitADDSPR(armcode, pc, ER(a), ER(a))
+						END;
 						IF S = 1 THEN UpdateFlags(a) END
 					ELSIF a = b THEN
 						r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
@@ -579,7 +581,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 					ELSIF (ER(a) DIV 8 = 0) & (ER(b) DIV 8 = 0) & ((im DIV 8 = 0) OR (im DIV 100H = 0) & (a = b)) THEN
 						ARMv6M.EmitSUBSIm(armcode, pc, ER(a), ER(b), im)
 					ELSIF (a = SP) & (b = SP) & (im MOD 4 = 0) THEN
-						ARMv6M.EmitSUBSPIm(armcode, pc, im DIV 4);
+						WHILE im >= 508 DO ARMv6M.EmitSUBSPIm(armcode, pc, 127); DEC(im, 508) END;
+						IF im # 0 THEN ARMv6M.EmitSUBSPIm(armcode, pc, im DIV 4) END;
 						IF S = 1 THEN UpdateFlags(a) END
 					ELSIF (b = LNK) & (a # b) THEN
 						Put00(0, Mov, a, 0, b);
@@ -665,14 +668,15 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
 			v := ODD(op); IF v THEN DEC(op) END;
 
-			RemoveRedundantCmp;
-
 			IF op = Ldr THEN (* R.a := Mem[R.b + off] *)
 				INCL(RM, a);
 				IF ~v THEN (* load word *)
 					ASSERT(off MOD 4 = 0, 100);
-					IF (b = SP) OR (off DIV 4 DIV 32 = 0) THEN
+					IF ((b = SP) & (off < 1024)) OR (off < 128) THEN
 						ARMv6M.EmitLDRIm(armcode, pc, ER(a), ER(b), off DIV 4)
+					ELSIF b = SP THEN
+						MovIm(0, a, off); ARMv6M.EmitADDSPR(armcode, pc, ER(a), ER(a));
+						ARMv6M.EmitLDRIm(armcode, pc, ER(a), ER(a), 0)
 					ELSIF a # b THEN
 						MovIm(0, a, off);
 						ARMv6M.EmitLDRR(armcode, pc, ER(a), ER(b), ER(a))
@@ -701,15 +705,16 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 						r := RH;
 						IF (a < MT) & (r <= a) THEN r := a + 1 END;
 						ASSERT(r < MT, 101);
-						Put00(0, Mov, r, 0, b);
-						ARMv6M.EmitLDRBIm(armcode, pc, ER(a), ER(r), off)
+						MovIm(0, r, off);
+						ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
+						ARMv6M.EmitLDRBIm(armcode, pc, ER(a), ER(r), 0)
 					END
 				END;
 				IF S = 1 THEN UpdateFlags(a) END
 			ELSIF op = Str THEN (* Mem[R.b + off] := R.a *)
 				IF ~v THEN (* store word *)
 					ASSERT(off MOD 4 = 0, 102);
-					IF (b = SP) OR (off DIV 4 DIV 32 = 0) THEN
+					IF ((b = SP) & (off < 1024)) OR (off < 128) THEN
 						ARMv6M.EmitSTRIm(armcode, pc, ER(a), ER(b), off DIV 4)
 					ELSE
 						r := RH;
@@ -717,7 +722,11 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 						IF (b < MT) & (r <= b) THEN r := b + 1 END;
 						ASSERT(r < MT, 101);
 						MovIm(0, r, off);
-						ARMv6M.EmitSTRR(armcode, pc, ER(a), ER(b), ER(r))
+						IF b = SP THEN
+							ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
+							ARMv6M.EmitSTRIm(armcode, pc, ER(a), ER(r), 0)
+						ELSE ARMv6M.EmitSTRR(armcode, pc, ER(a), ER(b), ER(r))
+						END
 					END
 				ELSE (* store byte *)
 					IF b # SP THEN
@@ -734,12 +743,13 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 					ELSE
 						r := RH;
 						IF (a < MT) & (r <= a) THEN r := a + 1 END;
-						ASSERT(r < MT, 103);
-						Put00(0, Mov, r, 0, b);
-						ARMv6M.EmitSTRBIm(armcode, pc, ER(a), ER(r), off)
+						ASSERT(r < MT, 101);
+						MovIm(0, r, off);
+						ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
+						ARMv6M.EmitSTRBIm(armcode, pc, ER(a), ER(r), 0)
 					END
 				END
-			ELSE HALT(1) (* invalid operation *)
+			ELSE ORS.Mark("unsupported Thumb instruction or operand") (* invalid operation *)
 			END
 
 		END
@@ -945,31 +955,41 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
 	(* loading of operands and addresses into registers *)
 
-	(* for fixups only *)
-		PROCEDURE Put1orig (op, a, b, im: LONGINT);
-		BEGIN (*emit format-1 instruction,	-10000H <= im < 10000H*)
-			IF im < 0 THEN INC(op, V) END;
-			armcode[pc] := (((a+40H) * 10H + b) * 10H + op) * 10000H + (im MOD 10000H); INC(pc)
-		END Put1orig;
-
-		PROCEDURE Put2orig (op, a, b, off: LONGINT);
-		BEGIN (*emit load/store instruction*)
-			armcode[pc] := ((op * 10H + a) * 10H + b) * 100000H + (off MOD 100000H); INC(pc)
-		END Put2orig;
-
 		PROCEDURE Put3orig (op, cond, off: LONGINT);
 		BEGIN (*emit branch instruction*)
-			armcode[pc] := ((op+12) * 10H + cond) * 1000000H + (off MOD 1000000H); INC(pc)
+			armcode[pc] := ((op+12) * 10H + cond) * C24 + (off MOD C24); INC(pc);
+			ARMv6M.EmitNOP(armcode, pc); ARMv6M.EmitNOP(armcode, pc);
+			INCL(RM, LNK)
 		END Put3orig;
 
-	PROCEDURE GetSB (base: LONGINT);
+	(* Two object words hold a link and the full relocation target. The
+		 linker replaces them with a 32-bit literal or a Thumb BL. *)
+	PROCEDURE Relocate(kind, bank, target: INTEGER);
 	BEGIN
-		IF (version # 0) & ((base # curSB) OR (base # 0)) THEN
-			(* will be fixed up by linker/loader *)
-				INCL(RM, SB);
-				Put2orig(Ldr, ER(SB), -base, pc-fixorgD); fixorgD := pc-1; curSB := base
+		IF (pc + 2 < maxCode) & (bank >= 0) & (bank < 16) & (target >= 0) THEN
+			armcode[pc] := (kind * 16 + bank) * 10000H + codeFix;
+			armcode[pc+1] := target; codeFix := pc; INC(pc, 2); relocationEnd := pc
+		ELSE ORS.Mark("invalid relocation")
 		END
+	END Relocate;
+
+	PROCEDURE Address(rd, kind, bank, target: INTEGER);
+	BEGIN
+		IF ODD(pc) THEN ARMv6M.EmitNOP(armcode, pc) END;
+		INCL(RM, rd);
+		armcode[pc] := 4800H + ER(rd) * 100H; INC(pc);
+		ARMv6M.EmitB(armcode, pc, 1);
+		Relocate(kind, bank, target)
+	END Address;
+
+	PROCEDURE GetSB;
+	BEGIN
+		IF (version # 0) & (curSB # 0) THEN Address(SB, staticBase, 0, 0); curSB := 0 END
 	END GetSB;
+
+	PROCEDURE ImportedBase(bank, entry: INTEGER);
+	BEGIN Address(SB, importedData, bank, entry); invalSB
+	END ImportedBase;
 
 	PROCEDURE NilCheck;
 	BEGIN IF check THEN Trap(EQ, 4) END
@@ -984,13 +1004,11 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 			IF x.mode = ORB.Const THEN
 				IF x.type.form = ORB.Proc THEN
 					IF x.r > 0 THEN ORS.Mark("not allowed")
-					ELSIF x.r = 0 THEN Put3(BL, 7, 0);
-						ASSERT(x.a MOD 2 = 0, 100);
-						Put10(S, Sub, RH, LNK, (pc*4 - x.a) DIV 2)
-					ELSE GetSB(x.r);
-						INCL(RM, RH);
-						Put1orig(Add, ER(RH), ER(SB), x.a + 100H); (*mark as progbase-relative*)
-						armcode[pc] := 00FFFFFFH; INC(pc)
+					ELSIF (version = 0) & (x.r = 0) THEN
+						Put3(BL, 7, 0); Put10(S, Sub, RH, LNK, (pc*4 - x.a) DIV 2)
+					ELSE
+						Address(RH, procedureAddress, -x.r, x.a);
+						IF S = 1 THEN UpdateFlags(RH) END
 					END
 				(*
 				ELSIF (x.a <= 0FFFFH) & (x.a >= -10000H) THEN Put1(Mov, RH, 0, x.a)
@@ -1002,13 +1020,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 				x.r := RH; incR
 			ELSIF x.mode = ORB.Var THEN
 				IF x.r > 0 THEN (*local*) Put20(S, op, RH, SP, x.a + frame)
-				ELSE GetSB(x.r);
-					IF x.r # 0 THEN
-						INCL(RM, RH);
-						Put2orig(op, ER(RH), ER(SB), x.a);
-						IF S = 1 THEN UpdateFlags(RH) END
-					ELSE Put20(S, op, RH, SB, x.a)
-					END
+				ELSIF x.r < 0 THEN ImportedBase(-x.r, x.a); Put20(S, op, RH, SB, 0)
+				ELSE GetSB; Put20(S, op, RH, SB, x.a)
 				END;
 				x.r := RH; incR
 			ELSIF x.mode = ORB.Par THEN Put20(0, Ldr, RH, SP, x.a + frame); Put20(S, op, RH, RH, x.b); x.r := RH; incR
@@ -1035,13 +1048,10 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 	BEGIN
 		IF x.mode = ORB.Var THEN
 			IF x.r > 0 THEN (*local*) Put10(S, Add, RH, SP, x.a + frame)
-			ELSE GetSB(x.r);
-				IF x.r # 0 THEN
-					INCL(RM, RH);
-					Put1orig(Add, ER(RH), ER(SB), x.a);
-					armcode[pc] := 00FFFFFFH; INC(pc)
-				ELSE Put10(S, Add, RH, SB, x.a)
-				END
+			ELSIF x.r < 0 THEN
+				Address(RH, importedData, -x.r, x.a);
+				IF S = 1 THEN UpdateFlags(RH) END
+			ELSE GetSB; Put10(S, Add, RH, SB, x.a)
 			END;
 			x.r := RH; incR
 		ELSIF x.mode = ORB.Par THEN
@@ -1065,7 +1075,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 	PROCEDURE IsFlagsUp0 (r: INTEGER): BOOLEAN;
 		VAR res: BOOLEAN;
 	BEGIN
-		res := ~ARMv6M.IsLThumb32(armcode[pc - 2]) & IsCMPIm(armcode[pc - 1]);
+		res := (pc >= 2) & (pc # relocationEnd) & ~ARMv6M.IsLThumb32(armcode[pc - 2]) & IsCMPIm(armcode[pc - 1]);
 		ASSERT(~res OR (armcode[pc - 1] DIV 100H MOD 8 = ER(r)), 100);
 		RETURN res
 	END IsFlagsUp0;
@@ -1097,7 +1107,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 	END loadTypTagAdr;
 
 	PROCEDURE loadStringAdr0 (S: INTEGER; VAR x: Item);
-	BEGIN GetSB(0); Put10(S, Add, RH, SB, varsize+x.a); x.mode := Reg; x.r := RH; incR
+	BEGIN GetSB; Put10(S, Add, RH, SB, varsize+x.a); x.mode := Reg; x.r := RH; incR
 	END loadStringAdr0;
 
 	PROCEDURE loadStringAdr (VAR x: Item);
@@ -1148,7 +1158,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 		END
 	END Field;
 
-	PROCEDURE Index*(VAR x, y: Item);	 (* x := x[y] *)
+	PROCEDURE Index*(VAR x, y: Item);  (* x := x[y] *)
 		VAR s, lim: LONGINT;
 	BEGIN s := x.type.base.size; lim := x.type.len;
 		IF (y.mode = ORB.Const) & (lim >= 0) THEN
@@ -1166,32 +1176,27 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 			ELSIF x.mode = ORB.Par THEN x.b := y.a * s + x.b
 			END
 		ELSE load0(0, y);
-			IF check THEN	(*check array bounds*)
+			IF check THEN (*check array bounds*)
 				IF lim >= 0 THEN Put1a(Cmp, RH, y.r, lim)
 				ELSE (*open array*)
 					IF x.mode IN {ORB.Var, ORB.Par} THEN Put20(0, Ldr, RH, SP, x.a+4+frame); Put0(Cmp, RH, y.r, RH)
 					ELSE ORS.Mark("error in Index")
 					END
 				END;
-				Trap(10, 1)	(*BCC*)
+				Trap(10, 1) (*BCC*)
 			END ;
 			IF s = 4 THEN Put10(0, Lsl, y.r, y.r, 2) ELSIF s > 1 THEN Put10(0, Mul, y.r, y.r, s) END ;
 			IF x.mode = ORB.Var THEN
 				IF x.r > 0 THEN Put0(Add, y.r, SP, y.r); INC(x.a, frame)
-				ELSE GetSB(x.r);
-					IF x.r = 0 THEN Put0(Add, y.r, SB, y.r)
-					ELSE
-						INCL(RM, RH); Put1orig(Add, ER(RH), ER(SB), x.a);
-						armcode[pc] := 00FFFFFFH; INC(pc);
-						Put0(Add, y.r, RH, y.r); x.a := 0
-					END
+				ELSIF x.r = 0 THEN GetSB; Put0(Add, y.r, SB, y.r)
+				ELSE ImportedBase(-x.r, x.a); Put0(Add, y.r, SB, y.r); x.a := 0
 				END;
 				x.r := y.r; x.mode := RegI
 			ELSIF x.mode = ORB.Par THEN
 				Put20(0, Ldr, RH, SP, x.a + frame);
 				Put0(Add, y.r, RH, y.r); x.mode := RegI; x.r := y.r; x.a := x.b
 			ELSIF x.mode = RegI THEN Put0(Add, x.r, x.r, y.r); DEC(RH)
-			ELSE HALT(100)
+			ELSE ORS.Mark("unsupported Thumb instruction or operand")
 				(* if reached, then restore back:
 					load0(0,y) -> load(y)
 					IF s = 4...: Put10(0 -> Put1( ; Put10(0->Put1a
@@ -1203,12 +1208,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 	PROCEDURE DeRef*(VAR x: Item);
 	BEGIN
 		IF x.mode = ORB.Var THEN
-			IF x.r > 0 THEN (*local*) Put2(Ldr, RH, SP, x.a + frame) ELSE GetSB(x.r);
-				IF x.r # 0 THEN
-					INCL(RM, RH);
-					Put2orig(Ldr, ER(RH), ER(SB), x.a); UpdateFlags(RH)
-				ELSE Put2(Ldr, RH, SB, x.a)
-				END
+			IF x.r > 0 THEN (*local*) Put2(Ldr, RH, SP, x.a + frame)
+			ELSIF x.r < 0 THEN ImportedBase(-x.r, x.a); Put2(Ldr, RH, SB, 0)
+			ELSE GetSB; Put2(Ldr, RH, SB, x.a)
 			END;
 			NilCheck; x.r := RH; incR
 		ELSIF x.mode = ORB.Par THEN
@@ -1222,8 +1224,13 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 	PROCEDURE Q(T: ORB.Type; VAR dcw: LONGINT);
 	BEGIN (*one entry of type descriptor extension table*)
 		IF T.base # NIL THEN
-			Q(T.base, dcw); data[dcw] := (T.mno*1000H + T.len) * 1000H + dcw - fixorgT;
-			fixorgT := dcw; INC(dcw)
+			Q(T.base, dcw);
+			IF (dcw < maxTD) & (typeFixCount < maxTD) THEN
+				typeFix[typeFixCount].site := dcw; typeFix[typeFixCount].bank := T.mno;
+				typeFix[typeFixCount].entry := T.len; INC(typeFixCount);
+				data[dcw] := 0; INC(dcw)
+			ELSE ORS.Mark("too many type descriptors")
+			END
 		END
 	END Q;
 
@@ -1292,7 +1299,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 	PROCEDURE And1*(VAR x: Item);	 (* x := x & *)
 	BEGIN
 		IF x.mode # Cond THEN loadCond(x) END ;
-		Put3orig(BC, negated(x.r), x.a); x.a := pc-1; FixLink(x.b); x.b := 0
+		Put3orig(BC, negated(x.r), x.a); x.a := pc-branchWords; FixLink(x.b); x.b := 0
 	END And1;
 
 	PROCEDURE And2*(VAR x, y: Item);
@@ -1304,7 +1311,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 	PROCEDURE Or1*(VAR x: Item);	 (* x := x OR *)
 	BEGIN
 		IF x.mode # Cond THEN loadCond(x) END ;
-		Put3orig(BC, x.r, x.b);	x.b := pc-1; FixLink(x.a); x.a := 0
+		Put3orig(BC, x.r, x.b);	x.b := pc-branchWords; FixLink(x.a); x.a := 0
 	END Or1;
 
 	PROCEDURE Or2*(VAR x, y: Item);
@@ -1647,11 +1654,8 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 		IF x.type.size = 1 THEN op := Str+1 ELSE op := Str END ;
 		IF x.mode = ORB.Var THEN
 			IF x.r > 0 THEN (*local*) Put2(op, y.r, SP, x.a + frame)
-			ELSE GetSB(x.r);
-				IF x.r # 0 THEN
-					Put2orig(op, ER(y.r), ER(SB), x.a)
-				ELSE Put2(op, y.r, SB, x.a)
-				END
+			ELSIF x.r < 0 THEN ImportedBase(-x.r, x.a); Put2(op, y.r, SB, 0)
+			ELSE GetSB; Put2(op, y.r, SB, x.a)
 			END
 		ELSIF x.mode = ORB.Par THEN Put20(0, Ldr, RH, SP, x.a + frame); Put2(op, y.r, RH, x.b);
 		ELSIF x.mode = RegI THEN Put2(op, y.r, x.r, x.a); DEC(RH);
@@ -1766,13 +1770,13 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	END Here;
 
 	PROCEDURE FJump*(VAR L: LONGINT);
-	BEGIN Put3orig(BC, 7, L); L := pc-1
+	BEGIN Put3orig(BC, 7, L); L := pc-branchWords
 	END FJump;
 
 	PROCEDURE CFJump*(VAR x: Item);
 	BEGIN
 		IF x.mode # Cond THEN loadCond(x) END ;
-		Put3orig(BC, negated(x.r), x.a); FixLink(x.b); x.a := pc-1
+		Put3orig(BC, negated(x.r), x.a); FixLink(x.b); x.a := pc-branchWords
 	END CFJump;
 
 	PROCEDURE BJump*(L: LONGINT);
@@ -1810,41 +1814,59 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 		IF RH > 0 THEN SaveRegs(RH); RH := 0 END
 	END PrepCall;
 
+	(* Records and open arrays carry a second word. Preserve the register ABI
+		for small calls and evaluate their arguments in stack slots as well. *)
+	PROCEDURE ArgBytes(ptype: ORB.Type): INTEGER;
+		VAR p: ORB.Object; n, remaining: INTEGER;
+	BEGIN
+		p := ptype.dsc; n := 0; remaining := ptype.nofpar;
+		WHILE (remaining > 0) & (p # NIL) DO
+			INC(n, WordSize);
+			IF (p.type.form = ORB.Record) OR (p.type.form = ORB.Array) & (p.type.len < 0) THEN
+				INC(n, WordSize)
+			END;
+			p := p.next; DEC(remaining)
+		END;
+		RETURN n
+	END ArgBytes;
+
+	PROCEDURE ReserveArgs*(ptype: ORB.Type): BOOLEAN;
+		VAR bytes: INTEGER;
+	BEGIN
+		bytes := 0;
+		IF ptype.form = ORB.Proc THEN bytes := ArgBytes(ptype) END;
+		IF bytes # 0 THEN Put10(0, Sub, SP, SP, bytes); INC(frame, bytes) END;
+		RETURN bytes # 0
+	END ReserveArgs;
+
+	PROCEDURE SaveArg*(VAR offset: INTEGER);
+		VAR i: INTEGER;
+	BEGIN
+		FOR i := 0 TO RH-1 DO Put2(Str, i, SP, offset); INC(offset, WordSize) END;
+		RH := 0
+	END SaveArg;
+
 	PROCEDURE Call*(VAR x: Item; r: LONGINT);
-		CONST check = FALSE;
-			(* is not necessary:
-					HardFault trap (with pc=0) will occur,
-					because no Thumb flag in initialSP
-			*)
+		VAR bytes, saved, i: INTEGER;
 	BEGIN (*x.type.form = ORB.Proc*)
+		bytes := ArgBytes(x.type); saved := 0;
+		IF x.mode # ORB.Const THEN
+			IF x.mode <= ORB.Par THEN load0(0, x); Put00(0, Mov, MT-1, 0, x.r)
+			ELSE
+				Put20(0, Ldr, MT-1, SP, bytes); DEC(r); saved := WordSize
+			END
+		END;
+		IF bytes <= (MT-1) * WordSize THEN
+			FOR i := 0 TO bytes DIV WordSize-1 DO Put20(0, Ldr, i, SP, i*WordSize) END
+		END;
 		IF x.mode = ORB.Const THEN
 			IF x.r >= 0 THEN Put3(BL, 7, (x.a DIV 4)-pc-1)
-			ELSE (*imported*)
-(*
-				IF pc - fixorgP < 1000H THEN
-*)
-				IF ((-x.r) DIV 10H = 0) (* mno *)
-						& (x.a DIV 100H = 0) (* pno *)
-						& ((pc-fixorgP) DIV 1000H = 0) (* disp *) THEN
-					(* will be fixed up by linker/loader *)
-					Put3orig(BL, 7, ((-x.r) * 100H + x.a) * 1000H + pc-fixorgP);
-					armcode[pc] := 00FFFFFFH; INC(pc);
-					fixorgP := pc-1
-				ELSE ORS.Mark("fixup impossible")
-				END
+			ELSE Relocate(importedCall, -x.r, x.a)
 			END
 		ELSE
-			IF x.mode <= ORB.Par THEN
-				IF check THEN load(x) ELSE load0(0, x) END;
-				DEC(RH)
-			ELSE
-				Put20(0, Ldr, RH, SP, 0); Put10(0, Add, SP, SP, 4);
-				IF check THEN Put1(Cmp, RH, RH, 0) END;
-				DEC(r); DEC(frame, 4)
-			END;
-			IF check THEN Trap(EQ, 5) END;
-			Put3(BLR, 7, RH)
+			Put3(BLR, 7, MT-1)
 		END;
+		IF bytes + saved > 0 THEN Put10(0, Add, SP, SP, bytes+saved); DEC(frame, bytes+saved) END;
 		IF x.type.base.form = ORB.NoTyp THEN (*procedure*) RH := 0
 		ELSE (*function*)
 			RH := MT;
@@ -1863,7 +1885,14 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 			ARMv6M.EmitPUSH(armcode, pc, {LNK});
 			a := parblksize0Proc; r := 0;
 			IF locblksize # parblksize0Proc THEN Put10(0, Sub, SP, SP, locblksize) END;
-			WHILE a < parblksize DO Put2(Str, r, SP, a); INC(r); INC(a, 4) END
+			IF parblksize > (MT-1) * WordSize THEN
+				WHILE a < parblksize DO
+					Put20(0, Ldr, 0, SP, locblksize + WordSize + a);
+					Put2(Str, 0, SP, a); INC(a, WordSize)
+				END
+			ELSE
+				WHILE a < parblksize DO Put2(Str, r, SP, a); INC(r); INC(a, WordSize) END
+			END
 		ELSE (*interrupt procedure*)
 			(* IF locblksize > 0H THEN ORS.Mark("locals not allowed") END; *)
 			ARMv6M.EmitPUSH(armcode, pc, {LNK});
@@ -1871,7 +1900,8 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 			IF locblksize # parblksize0Int THEN Put10(0, Sub, SP, SP, locblksize) END;
 			WHILE a < parblksize DO Put2(Str, r, SP, a); INC(r); INC(a, 4) END
 		END;
-		RM := {}
+		RM := {};
+		IF parblksize > (MT-1) * WordSize THEN INCL(RM, LNK) END
 	END Enter;
 
 		PROCEDURE Fix (VAR code: ARRAY OF INTEGER; i: INTEGER);
@@ -1882,11 +1912,16 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 					cond := code[i] DIV 1000000H MOD 10H;
 					off := (code[i] MOD 1000000H * 100H) DIV 100H;
 					pc0 := pc; pc := i;
-					Put3(BC, cond, off);
-					IF ORS.errcnt = 0 THEN
-						ASSERT(pc - i = 1, 100)
-					END;
-					pc := pc0
+					IF (cond = 15) OR (cond # 7) & (off >= -127) & (off <= 128) OR
+					(cond = 7) & (off >= -1023) & (off <= 1024) THEN
+					Put3(BC, cond, off)
+				ELSIF cond = 7 THEN
+					ARMv6M.EmitBL(armcode, pc, off-1)
+				ELSE
+					ARMv6M.EmitBC(armcode, pc, CondRISCToARM(negated(cond)), 1);
+					ARMv6M.EmitBL(armcode, pc, off-2)
+				END;
+				pc := pc0
 				END
 			END
 		END Fix;
@@ -1956,7 +1991,7 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	BEGIN
 		IF x.mode # Cond THEN loadCond(x) END ;
 		IF x.a = 0 THEN cond := negated(x.r)
-		ELSE Put3orig(BC, x.r, x.b); FixLink(x.a); x.b := pc-1; cond := 7
+		ELSE Put3orig(BC, x.r, x.b); FixLink(x.a); x.b := pc-branchWords; cond := 7
 		END;
 		Trap(cond, 7); FixLink(x.b)
 	END Assert;
@@ -2074,7 +2109,13 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	BEGIN load0(0, x);
 		IF fct = 0 THEN op := Lsl ELSIF fct = 1 THEN op := Asr ELSE op := Ror END ;
 		IF y.mode = ORB.Const THEN Put1(op, x.r, x.r, y.a MOD 20H)
-		ELSE load0(0, y); Put0(op, RH-2, x.r, y.r); DEC(RH); x.r := RH-1
+		ELSE
+			load0(0, y);
+			IF op # Ror THEN
+				ARMv6M.EmitLSLSIm(armcode, pc, ER(y.r), ER(y.r), 27);
+				ARMv6M.EmitLSRSIm(armcode, pc, ER(y.r), ER(y.r), 27)
+			END;
+			Put0(op, RH-2, x.r, y.r); DEC(RH); x.r := RH-1
 		END
 	END Shift;
 
@@ -2123,7 +2164,7 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	END Condition;
 
 	PROCEDURE Open* (v: INTEGER);
-	BEGIN pc := 0; tdx := 0; strx := 0; RH := 0; fixorgP := 0; fixorgD := 0; fixorgT := 0; check := v # 0; version := v;
+	BEGIN pc := 0; tdx := 0; strx := 0; RH := 0; codeFix := 0; relocationEnd := 0; typeFixCount := 0; check := v # 0; version := v;
 		IF v = 0 THEN
 			armcode[0] := 0; armcode[1] := 0;
 			(* CPU exceptions (NMI..SysTick) *)
@@ -2178,7 +2219,7 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	PROCEDURE FindPtrs(VAR R: Files.Rider; typ: ORB.Type; adr: LONGINT);
 		VAR fld: ORB.Object; i, s: LONGINT;
 	BEGIN
-		IF (typ.form = ORB.Pointer) OR (typ.form = ORB.NilTyp) THEN Files.WriteLInt(R, adr)
+		IF (typ.form = ORB.Pointer) OR (typ.form = ORB.NilTyp) THEN Files.WriteInt(R, adr)
 		ELSIF typ.form = ORB.Record THEN
 			fld := typ.dsc;
 			WHILE fld # NIL DO FindPtrs(R, fld.type, fld.val + adr); fld := fld.next END
@@ -2212,43 +2253,43 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 		size := varsize + strx + comsize + (pc + nofimps + nofent + nofptrs + 1)*4;	(*varsize includes type descriptors*)
 
 		ORB.MakeFileName(name, modid, ".a6m"); (*write code file*)
-		F := RedirFiles.New(name); Files.Set(R, F, 0); Files.WriteString(R, modid); Files.WriteLInt(R, key); Files.Write(R, CHR(version));
-		Files.WriteLInt(R, size);
+		F := RedirFiles.New(name); Files.Set(R, F, 0); Files.WriteString(R, modid); Files.WriteInt(R, key); IF version = 0 THEN Files.Write(R, 0X) ELSE Files.Write(R, CHR(wideVersion)) END;
+		Files.WriteInt(R, size);
 		obj := ORB.topScope.next;
 		WHILE (obj # NIL) & (obj.class = ORB.Mod) DO	(*imports*)
-			IF obj.dsc # ORB.system THEN Files.WriteString(R, obj(ORB.Module).orgname); Files.WriteLInt(R, obj.val) END ;
+			IF obj.dsc # ORB.system THEN Files.WriteString(R, obj(ORB.Module).orgname); Files.WriteInt(R, obj.val) END ;
 			obj := obj.next
 		END;
 		Files.Write(R, 0X);
-		Files.WriteLInt(R, tdx*4);
+		Files.WriteInt(R, tdx*4);
 		i := 0;
-		WHILE i < tdx DO Files.WriteLInt(R, data[i]); INC(i) END ; (*type descriptors*)
-		Files.WriteLInt(R, varsize - tdx*4);	(*data*)
-		Files.WriteLInt(R, strx);
+		WHILE i < tdx DO Files.WriteInt(R, data[i]); INC(i) END ; (*type descriptors*)
+		Files.WriteInt(R, varsize - tdx*4);	(*data*)
+		Files.WriteInt(R, strx);
 		FOR i := 0 TO strx-1 DO Files.Write(R, str[i]) END ;	(*strings*)
-		Files.WriteLInt(R, pc);	(*code len*)
+		Files.WriteInt(R, pc);	(*code len*)
 		FOR i := 0 TO pc-1 DO
-			Files.WriteLInt(R, armcode[i])
+			Files.WriteInt(R, armcode[i])
 		END; (*program*)
 		obj := ORB.topScope.next;
 		WHILE obj # NIL DO	(*commands*)
 			IF (obj.exno # 0) & (obj.class = ORB.Const) & (obj.type.form = ORB.Proc) &
 					(obj.type.nofpar = 0) & (obj.type.base = ORB.noType) THEN
-				Files.WriteString(R, obj.name); Files.WriteLInt(R, obj.val)
+				Files.WriteString(R, obj.name); Files.WriteInt(R, obj.val)
 			END;
 			obj := obj.next
 		END;
 		Files.Write(R, 0X);
-		Files.WriteLInt(R, nofent); Files.WriteLInt(R, entry);
+		Files.WriteInt(R, nofent); Files.WriteInt(R, entry);
 		obj := ORB.topScope.next;
 		WHILE obj # NIL DO	(*entries*)
 			IF obj.exno # 0 THEN
 				IF (obj.class = ORB.Const) & (obj.type.form = ORB.Proc) OR (obj.class = ORB.Var) THEN
-					Files.WriteLInt(R, obj.val)
+					Files.WriteInt(R, obj.val)
 				ELSIF obj.class = ORB.Typ THEN
-					IF obj.type.form = ORB.Record THEN Files.WriteLInt(R,	obj.type.len MOD 10000H)
+					IF obj.type.form = ORB.Record THEN Files.WriteInt(R,	obj.type.len)
 					ELSIF (obj.type.form = ORB.Pointer) & ((obj.type.base.typobj = NIL) OR (obj.type.base.typobj.exno = 0)) THEN
-						Files.WriteLInt(R, obj.type.base.len MOD 10000H)
+						Files.WriteInt(R, obj.type.base.len)
 					END
 				END
 			END;
@@ -2259,9 +2300,14 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 			IF obj.class = ORB.Var THEN FindPtrs(R, obj.type, obj.val) END ;
 			obj := obj.next
 		END;
-		Files.WriteLInt(R, -1);
-		Files.WriteLInt(R, fixorgP); Files.WriteLInt(R, fixorgD); Files.WriteLInt(R, fixorgT); Files.WriteLInt(R, entry);
-		Files.Write(R, "O"); Files.Register(F)
+		Files.WriteInt(R, -1);
+		Files.WriteInt(R, codeFix); Files.WriteInt(R, typeFixCount);
+		FOR i := 0 TO typeFixCount-1 DO
+			Files.WriteInt(R, typeFix[i].site); Files.WriteInt(R, typeFix[i].bank);
+			Files.WriteInt(R, typeFix[i].entry)
+		END;
+		Files.WriteInt(R, entry);
+		Files.Write(R, "O"); IF ORS.errcnt = 0 THEN Files.Register(F) END
 	END Close;
 
 BEGIN
