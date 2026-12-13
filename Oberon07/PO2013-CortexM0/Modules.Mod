@@ -9,7 +9,8 @@ MODULE Modules;  (*Statically linked Cortex-M0 catalog*)
   BEGIN
     mod := root;
     WHILE (mod # NIL) & (mod.name # name) DO mod := mod.next END;
-    IF mod = NIL THEN res := 1 ELSE res := 0 END
+    IF mod = NIL THEN mod := ModuleInfo.DiskLoad(name) END;
+    IF mod = NIL THEN res := ModuleInfo.DiskStatus() ELSE res := 0 END
   END Load;
 
   PROCEDURE CommandAt*(number: INTEGER; VAR name: ModuleInfo.ModuleName): Command;

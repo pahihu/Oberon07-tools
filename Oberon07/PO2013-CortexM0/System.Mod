@@ -279,11 +279,12 @@ MODULE System; (*JG 3.10.90 / NW 12.10.93 / NW 20.6.2016*)
   END Watch;
 
   PROCEDURE Load*;
-    VAR S: Texts.Scanner; res: INTEGER;
+    VAR S: Texts.Scanner; res: INTEGER; module: Modules.Module;
   BEGIN
     GetArg(S);
     IF S.class = Texts.Name THEN
-      res := Native.Run(S.s, "");
+      Modules.Load(S.s, module); res := Modules.res;
+      IF res = Native.missing THEN res := Native.Run(S.s, "") END;
       Texts.WriteString(W, S.s);
       IF res = 0 THEN Texts.WriteString(W, " loaded")
       ELSE Texts.WriteString(W, " load error "); Texts.WriteInt(W, res, 0)
@@ -345,8 +346,8 @@ MODULE System; (*JG 3.10.90 / NW 12.10.93 / NW 20.6.2016*)
 
   BEGIN GetArg(S);
     IF S.class = Texts.Name THEN
-      Modules.Load(S.s, M); status := 0;
-      IF M = NIL THEN status := Native.Run(S.s, "") END;
+      Modules.Load(S.s, M); status := Modules.res;
+      IF status = Native.missing THEN status := Native.Run(S.s, "") END;
       IF status = 0 THEN
         Oberon.AllocateSystemViewer(Oberon.Par.vwr.X, X, Y); T := TextFrames.Text("");
         V := MenuViewers.New(TextFrames.NewMenu("System.Commands", StandardMenu),
@@ -384,7 +385,7 @@ MODULE System; (*JG 3.10.90 / NW 12.10.93 / NW 20.6.2016*)
       Texts.WriteString(W, "System.ShowModules  System.ShowCommands Edit"); Texts.WriteLn(W);
       Texts.WriteString(W, "System.Watch  System.Collect"); Texts.WriteLn(W);
       Texts.WriteString(W, "Hello.Greet  Draw.Open  Stars.Open"); Texts.WriteLn(W);
-      Texts.WriteString(W, "O7ARMv6MP.Compile ^"); Texts.WriteLn(W);
+      Texts.WriteString(W, "ORP.Compile ^"); Texts.WriteLn(W);
       Texts.WriteString(W, "System.Load ^  System.Free ^"); Texts.WriteLn(W);
       Texts.Append(T, W.buf)
     END;

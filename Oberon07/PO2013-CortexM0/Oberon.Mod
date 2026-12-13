@@ -267,8 +267,9 @@ MODULE Oberon; (*JG 6.9.90 / 23.9.93 / 13.8.94 / NW 14.4.2013 / 22.12.2015*)
   BEGIN M.id := defocus; FocusViewer.handle(FocusViewer, M); FocusViewer := V
   END PassFocus;
 
+  PROCEDURE BindLog ["po_bind_desktop_log"];
   PROCEDURE OpenLog*(T: Texts.Text);
-  BEGIN Log := T
+  BEGIN Log := T; BindLog
   END OpenLog;
 
   (*command interpretation*)
@@ -297,8 +298,10 @@ MODULE Oberon; (*JG 6.9.90 / 23.9.93 / 13.8.94 / NW 14.4.2013 / 22.12.2015*)
         IF mod # NIL THEN
           P := Modules.ThisCommand(mod, Cname); res := Modules.res;
           IF P # NIL THEN P END
-        ELSE
+        ELSIF Modules.res = Native.missing THEN
           res := Native.Run(Mname, Cname)
+        ELSE
+          res := Modules.res
         END
       END
     END

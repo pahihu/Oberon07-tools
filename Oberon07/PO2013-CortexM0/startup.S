@@ -2,6 +2,22 @@
 .cpu cortex-m0
 .thumb
 
+#ifdef PO_DISK_BOOT
+.section .core_entry, "ax", %progbits
+.word 0x30434f50  /* POC0 */
+.global _core_start
+.thumb_func
+_core_start:
+    b core_start
+    nop
+    ldr r0, =native_svc
+    bx r0
+    .ltorg
+
+.text
+.thumb_func
+core_start:
+#else
 .section .vectors, "a", %progbits
 .word __ocg_stack_top
 .word _start
@@ -21,12 +37,17 @@ _start:
     ldr r1, =__data_load
     ldr r2, =__data_size
     bl memcpy
+#endif
     ldr r0, =__bss_start
     movs r1, #0
     ldr r2, =__bss_size
     bl memset
     bl po_boot
+#ifdef PO_DISK_BOOT
+    bl po_core_main
+#else
     bl main
+#endif
     ldr r0, =0xF0000000
     str r0, [r0]
 

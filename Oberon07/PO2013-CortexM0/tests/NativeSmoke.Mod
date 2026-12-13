@@ -1,5 +1,5 @@
 MODULE NativeSmoke;
-  IMPORT SYSTEM, Kernel, Files, Texts, Oberon, Native, O7ARMv6MP;
+  IMPORT SYSTEM, Kernel, Files, Texts, Oberon, Native, ORP;
 
   PROCEDURE Print(s: ARRAY OF CHAR);
     VAR i: INTEGER;
@@ -36,7 +36,7 @@ MODULE NativeSmoke;
   PROCEDURE Compile(name: ARRAY OF CHAR);
     VAR ok: BOOLEAN;
   BEGIN
-    ok := O7ARMv6MP.CompileFile(name, TRUE);
+    ok := ORP.CompileFile(name, TRUE);
     IF ~ok THEN ShowLog END; ASSERT(ok)
   END Compile;
 
