@@ -601,9 +601,16 @@ MODULE TextFrames; (*JG 8.10.90 / NW 10.5.2013 / 11.2.2017*)
       Oberon.SetPar(F, F.text, pos + S.len); Oberon.Call(S.s, res);
       IF res > 0 THEN
         Texts.WriteString(W, "Call error: "); Texts.WriteString(W, S.s);
-        IF res = 1 THEN Texts.WriteString(W, " module not linked")
+        IF res = 1 THEN Texts.WriteString(W, " module or import not found")
+        ELSIF res = 2 THEN Texts.WriteString(W, " wrong module name or object format")
+        ELSIF res = 3 THEN Texts.WriteString(W, " import changed; recompile this module")
+        ELSIF res = 4 THEN Texts.WriteString(W, " malformed object")
         ELSIF res = 5 THEN Texts.WriteString(W, " command not found")
-        ELSE Texts.WriteString(W, " expected Module.Command")
+        ELSIF res = 6 THEN Texts.WriteString(W, " cyclic import")
+        ELSIF res = 7 THEN Texts.WriteString(W, " module table or heap full")
+        ELSIF res = 9 THEN Texts.WriteString(W, " invalid or unsupported relocation")
+        ELSIF res = 10 THEN Texts.WriteString(W, " native trap")
+        ELSE Texts.WriteString(W, " cannot run command")
         END;
         Texts.WriteLn(W); Texts.Append(Oberon.Log, W.buf)
       END

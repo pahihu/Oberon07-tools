@@ -1,0 +1,1816 @@
+--- a/O7S.Mod
++++ b/O7S.Mod
+@@ -1,6 +1,6 @@
+ MODULE O7S; (* NW 19.9.93 / 20.3.2017   Scanner in Oberon-07*)
+
+-    IMPORT SYSTEM, Texts, Oberon, Sys := System;
++    IMPORT SYSTEM, Texts, Oberon;
+
+ (* Oberon Scanner does lexical analysis. Input is Oberon-Text, output is
+     sequence of symbols, i.e identifiers, numbers, strings, and special symbols.
+@@ -11,11 +11,6 @@
+     If Get delivers ident, then the identifier (a string) is in variable id, if int or char
+     in ival, if real in rval, and if string in str (and slen) *)
+
+-    TYPE
+-        LONGINT = Sys.Integer;
+-        INTEGER = Sys.Integer;
+-        BYTE = CHAR;
+-
+     CONST IdLen* = 32;
+         NKW = 34; (*nof keywords*)
+         maxExp = 38; stringBufSize = 256;
+@@ -41,11 +36,11 @@
+     TYPE Ident* = ARRAY IdLen OF CHAR;
+          IdentPath* = ARRAY 256 OF CHAR;
+
+-    VAR ival-, slen-: LONGINT; (*results of Get*)
+-        rval-: REAL;
+-        id-: Ident; (*for identifiers*)
+-        str-: ARRAY stringBufSize OF CHAR;
+-        errcnt-: INTEGER;
++    VAR ival*, slen*: LONGINT; (*results of Get*)
++        rval*: REAL;
++        id*: Ident; (*for identifiers*)
++        str*: ARRAY stringBufSize OF CHAR;
++        errcnt*: INTEGER;
+
+         ch: CHAR; (*last character read*)
+         errpos: LONGINT;
+@@ -56,16 +51,13 @@
+         keyTab: ARRAY NKW OF
+                 RECORD sym: INTEGER; id: ARRAY 12 OF CHAR END;
+
+-    PROCEDURE FLT (x: INTEGER): REAL;
+-    BEGIN RETURN x
+-    END FLT;
+
+     PROCEDURE CopyId* (VAR ident: Ident);
+     BEGIN ident := id
+     END CopyId;
+
+     PROCEDURE Pos* (): LONGINT;
+-    BEGIN RETURN SHORT(Texts.Pos(R)) - 1
++    BEGIN RETURN Texts.Pos(R) - 1
+     END Pos;
+
+     PROCEDURE Mark* ((*IN*) msg: ARRAY OF CHAR);
+@@ -293,7 +285,7 @@
+
+     PROCEDURE EnterKW (sym: INTEGER; (*IN*) name: ARRAY OF CHAR);
+     BEGIN
+-        (* keyTab[k].id := name; *) COPY(name, keyTab[k].id);
++        (* keyTab[k].id := name; *) keyTab[k].id := name;
+         keyTab[k].sym := sym; INC(k)
+     END EnterKW;
+
+--- a/O7B.Mod
++++ b/O7B.Mod
+@@ -1,6 +1,6 @@
+ MODULE O7B; (*NW 25.6.2014  / 1.3.2019  in Oberon-07*)
+
+-    IMPORT Sys := System, Files := Files07, ORS := O7S, RedirFiles;
++    IMPORT Files, ORS := O7S;
+     (*Definition of data types Object and Type, which together form the data structure
+         called "symbol table". Contains procedures for creation of Objects, and for search:
+         NewObj, this, thisimport, thisfield (and OpenScope, CloseScope).
+@@ -8,11 +8,6 @@
+         Import and Export. This module contains the list of standard identifiers, with which
+         the symbol table (universe), and that of the pseudo-module SYSTEM are initialized. *)
+
+-    TYPE
+-        LONGINT = Sys.Integer;
+-        INTEGER = Sys.Integer;
+-        BYTE = CHAR;
+-
+     CONST versionkey* = 1; maxTypTab = 64;
+         (* class values*) Head* = 0;
+             Const* = 1; Var* = 2; Par* = 3; Fld* = 4; Typ* = 5;
+@@ -37,7 +32,7 @@
+             val*: LONGINT
+         END ;
+
+-        ModDesc* = RECORD (ObjDesc) orgname-: ORS.Ident END ;
++        ModDesc* = RECORD (ObjDesc) orgname*: ORS.Ident END ;
+
+         TypeDesc* = RECORD
+             form*, ref*, mno*: INTEGER; (*ref is only used for import/export*)
+@@ -68,9 +63,9 @@
+         Array       -               type of elements
+         Record   fields  extension *)
+
+-    VAR topScope-, universe, system-: Object;
+-        byteType-, boolType-, charType-: Type;
+-        intType-, realType-, setType-, nilType-, noType-, strType-: Type;
++    VAR topScope*, universe, system*: Object;
++        byteType*, boolType*, charType*: Type;
++        intType*, realType*, setType*, nilType*, noType*, strType*: Type;
+         nofmod, Ref: INTEGER;
+         typtab: ARRAY maxTypTab OF Type;
+
+@@ -151,7 +146,7 @@
+     END ThisModule;
+
+     PROCEDURE Read (VAR R: Files.Rider; VAR x: INTEGER);
+-        VAR b: BYTE;
++        VAR b: CHAR;
+     BEGIN Files.Read(*Byte*)(R, b);
+         IF ORD(b) < 80H THEN x := ORD(b) ELSE x := ORD(b) - 100H END
+     END Read;
+@@ -220,7 +215,7 @@
+         IF modid1 = "SYSTEM" THEN
+             thismod := ThisModule(modid, modid1, TRUE, key); DEC(nofmod);
+             thismod.lev := 0; thismod.dsc := system; thismod.rdo := TRUE
+-        ELSE MakeFileName(fname, modid1, ".smb"); F := RedirFiles.Old(fname);
++        ELSE MakeFileName(fname, modid1, ".m0s"); F := Files.Old(fname);
+             IF F # NIL THEN
+                 Files.Set(R, F, 0); Files.ReadInt(R, key); Files.ReadInt(R, key); Files.ReadString(R, modname);
+                 thismod := ThisModule(modid, modid1, TRUE, key); thismod.rdo := TRUE;
+@@ -302,7 +297,7 @@
+             IF (t.mno > 0) & (obj # NIL) THEN   (*re-export, output name*)
+                 mod := topScope.next;
+                 WHILE (mod # NIL) & (mod.lev # t.mno) DO mod := mod.next END ;
+-                IF mod # NIL THEN Files.WriteString(R, mod(Module).orgname); Files.WriteLInt(R, mod.val); Files.WriteString(R, obj.name)
++                IF mod # NIL THEN Files.WriteString(R, mod(Module).orgname); Files.WriteInt(R, mod.val); Files.WriteString(R, obj.name)
+                 ELSE ORS.Mark("re-export not found"); Write(R, 0)
+                 END
+             ELSE Write(R, 0)
+@@ -315,12 +310,12 @@
+             obj, obj0: Object;
+             filename: ORS.IdentPath;
+             F, F1: Files.File; R, R1: Files.Rider;
+-    BEGIN Ref := Record + 1; MakeFileName(filename, modid, ".smb");
+-        F := RedirFiles.New(filename);
++    BEGIN Ref := Record + 1; MakeFileName(filename, modid, ".m0s");
++        F := Files.New(filename);
+         IF F # NIL THEN
+             Files.Set(R, F, 0);
+-            Files.WriteLInt(R, 0); (*placeholder*)
+-            Files.WriteLInt(R, 0); (*placeholder for key to be inserted at the end*)
++            Files.WriteInt(R, 0); (*placeholder*)
++            Files.WriteInt(R, 0); (*placeholder for key to be inserted at the end*)
+             Files.WriteString(R, modid); Write(R, versionkey);
+             obj := topScope.next;
+             WHILE obj # NIL DO
+@@ -338,7 +333,7 @@
+                         Write(R, 0)
+                     ELSIF obj.class = Const THEN
+                         IF obj.type.form = Proc THEN Files.WriteNum(R, obj.exno)
+-                        ELSIF obj.type.form = Real THEN Files.WriteLInt(R, obj.val)
++                        ELSIF obj.type.form = Real THEN Files.WriteInt(R, obj.val)
+                         ELSE Files.WriteNum(R, obj.val)
+                         END
+                     ELSIF obj.class = Var THEN Files.WriteNum(R, obj.exno)
+@@ -354,7 +349,7 @@
+             IF F1 # NIL THEN Files.Set(R1, F1, 4); Files.ReadInt(R1, oldkey) ELSE oldkey := sum+1 END ;
+             IF sum # oldkey THEN
+                 IF newSF OR (F1 = NIL) THEN
+-                    key := sum; newSF := TRUE; Files.Set(R, F, 4); Files.WriteLInt(R, sum); Files.Register(F)   (*insert checksum*)
++                    key := sum; newSF := TRUE; Files.Set(R, F, 4); Files.WriteInt(R, sum); Files.Register(F)    (*insert checksum*)
+                 ELSE ORS.Mark("new symbol file inhibited")
+                 END
+             ELSE newSF := FALSE; key := sum
+@@ -376,7 +371,7 @@
+     PROCEDURE enter ((*IN*) name: ARRAY OF CHAR; cl: INTEGER; type: Type; n: LONGINT);
+         VAR obj: Object;
+     BEGIN NEW(obj);
+-        (* obj.name := name; *) COPY(name, obj.name);
++        (* obj.name := name; *) obj.name := name;
+         obj.class := cl; obj.type := type; obj.val := n; obj.dsc := NIL;
+         IF cl = Typ THEN type.typobj := obj END ;
+         obj.next := system; system := obj
+@@ -437,6 +432,7 @@
+     enter("VAL", SFunc, intType, 162);
+     enter("REG", SFunc, intType, 151);
+     enter("BIT", SFunc, boolType, 142);
++    enter("LOG", SProc, noType, 151);  (*desktop log byte*)
+     enter("LDREG", SProc, noType, 142); (*procedures*)
+     enter("LDPSR", SProc, noType, 131);
+     enter("COPY", SProc, noType, 123);
+--- a/O7ARMv6M.Mod
++++ b/O7ARMv6M.Mod
+@@ -7,7 +7,7 @@
+ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_reference_manual.pdf
+     *)
+
+-    IMPORT SYSTEM, Strings := SysDep, Out, Sys := System;
++    IMPORT SYSTEM;
+
+     CONST
+         (* registers *)
+@@ -21,18 +21,18 @@
+             HI* = 8; LS* = 9; GE* = 10; LT* = 11;
+             GT* = 12; LE* = 13; AL* = 14;
+
+-    PROCEDURE BITS (x: Sys.Integer): SET;
++    PROCEDURE BITS (x: INTEGER): SET;
+     BEGIN
+         RETURN SYSTEM.VAL(SET, x)
+     END BITS;
+
+-    PROCEDURE ORDSET (x: SET): Sys.Integer;
++    PROCEDURE ORDSET (x: SET): INTEGER;
+     BEGIN
+-        RETURN SYSTEM.VAL(Sys.Integer, x)
++        RETURN SYSTEM.VAL(INTEGER, x)
+     END ORDSET;
+
+     (* A6.7.1 *)
+-    PROCEDURE EmitADCSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitADCSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(m DIV 8 = 0, 20);
+         ASSERT(dn DIV 8 = 0, 21);
+@@ -40,7 +40,7 @@
+     END EmitADCSR;
+
+     (* A6.7.2 *)
+-    PROCEDURE EmitADDSIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, n, im: Sys.Integer);
++    PROCEDURE EmitADDSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, im: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -48,12 +48,12 @@
+             code[pc] := 1C00H + im * 40H + n * 8 + d; INC(pc)
+         ELSIF (im DIV 100H = 0) & (d = n) THEN
+             code[pc] := 3000H + d * 100H + im; INC(pc)
+-        ELSE HALT(1)
++        ELSE ASSERT(FALSE)
+         END
+     END EmitADDSIm;
+
+     (* A6.7.3, encoding T1 *)
+-    PROCEDURE EmitADDSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, n, m: Sys.Integer);
++    PROCEDURE EmitADDSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, m: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -62,7 +62,7 @@
+     END EmitADDSR;
+
+     (* A6.7.3, encoding T2 *)
+-    PROCEDURE EmitADDR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitADDR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn IN {0..12,14..15}, 20);
+         ASSERT(m IN {0..12,14..15}, 21);
+@@ -72,7 +72,7 @@
+     END EmitADDR;
+
+     (* A6.7.4 *)
+-    PROCEDURE EmitADDSPIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, im: Sys.Integer);
++    PROCEDURE EmitADDSPIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, im: INTEGER);
+     BEGIN
+         IF d = SP THEN
+             ASSERT(im DIV 80H = 0, 20);
+@@ -85,7 +85,7 @@
+     END EmitADDSPIm;
+
+     (* A6.7.5 *)
+-    PROCEDURE EmitADDSPR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, m: Sys.Integer);
++    PROCEDURE EmitADDSPR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m: INTEGER);
+     BEGIN
+         ASSERT(d DIV 10H = 0, 20);
+         ASSERT(m DIV 10H = 0, 21);
+@@ -99,7 +99,7 @@
+     END EmitADDSPR;
+
+     (* A6.7.7 *)
+-    PROCEDURE EmitANDSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitANDSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -107,7 +107,7 @@
+     END EmitANDSR;
+
+     (* A6.7.8 *)
+-    PROCEDURE EmitASRSIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, m, im: Sys.Integer);
++    PROCEDURE EmitASRSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m, im: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -116,7 +116,7 @@
+     END EmitASRSIm;
+
+     (* A6.7.9 *)
+-    PROCEDURE EmitASRSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitASRSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -124,7 +124,7 @@
+     END EmitASRSR;
+
+     (* A6.7.10, encoding T1 *)
+-    PROCEDURE EmitBC* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; cond, im: Sys.Integer);
++    PROCEDURE EmitBC* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; cond, im: INTEGER);
+     BEGIN
+         ASSERT(cond IN {0..13}, 20);
+         ASSERT(im >= -128, 21);
+@@ -133,7 +133,7 @@
+     END EmitBC;
+
+     (* A6.7.10, encoding T2 *)
+-    PROCEDURE EmitB* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; im: Sys.Integer);
++    PROCEDURE EmitB* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; im: INTEGER);
+     BEGIN
+         ASSERT(im >= -1024, 21);
+         ASSERT(im <= 1023, 22);
+@@ -141,20 +141,20 @@
+     END EmitB;
+
+     (* A6.7.11 *)
+-    PROCEDURE EmitBICSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitBICSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+         code[pc] := 4380H + m * 8 + dn; INC(pc)
+     END EmitBICSR;
+
+-    PROCEDURE DecodeBLabel24* (S, imm10, J1, J2, imm11: Sys.Integer): Sys.Integer;
++    PROCEDURE DecodeBLabel24* (S, imm10, J1, J2, imm11: INTEGER): INTEGER;
+     BEGIN
+         RETURN ((S * 1000000H + (J1 + S + 1) MOD 2 * 800000H + (J2 + S + 1) MOD 2 * 400000H + imm10 * 1000H + imm11 * 2) * 80H) DIV 80H
+     END DecodeBLabel24;
+
+-    PROCEDURE EncodeBLabel24* (off: Sys.Integer; (*OUT*)VAR S, imm10, J1, J2, imm11: Sys.Integer);
+-        VAR test: Sys.Integer;
++    PROCEDURE EncodeBLabel24* (off: INTEGER; (*OUT*)VAR S, imm10, J1, J2, imm11: INTEGER);
++        VAR test: INTEGER;
+     BEGIN
+         ASSERT(off * 2 >= -16777216, 20);
+         ASSERT(off * 2 <= 16777214, 21);
+@@ -166,28 +166,22 @@
+
+         off := off * 2;
+         test := DecodeBLabel24(S, imm10, J1, J2, imm11);
+-        IF off # test THEN
+-            Out.String("O7ARMv6M.EncodeBLabel24: off="); Out.Int(off, 0); Out.String(" test="); Out.Int(test, 0); Out.Ln;
+-            Out.String("  S="); Out.Int(S, 0); Out.String(" imm10="); Out.Int(imm10, 0);
+-                Out.String(" J1="); Out.Int(J1, 0); Out.String(" J2="); Out.Int(J2, 0);
+-                Out.String(" imm11="); Out.Int(imm11, 0); Out.Ln
+-        END;
+         ASSERT(off = test, 100)
+     END EncodeBLabel24;
+
+     (* A6.7.13 *)
+-    PROCEDURE EmitBL* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; off: Sys.Integer);
+-        VAR S, imm10, J1, J2, imm11: Sys.Integer;
++    PROCEDURE EmitBL* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; off: INTEGER);
++        VAR S, imm10, J1, J2, imm11: INTEGER;
+     BEGIN
+         EncodeBLabel24(off, S, imm10, J1, J2, imm11);
+         code[pc] := 0F000H + S * 400H + imm10; INC(pc);
+         code[pc] := 0D000H + J1 * 2000H + J2 * 800H + imm11; INC(pc)
+     END EmitBL;
+
+-    PROCEDURE DecodeBL* (c: Sys.Integer): Sys.Integer;
+-        VAR S, imm10, J1, J2, imm11: Sys.Integer;
++    PROCEDURE DecodeBL* (c: INTEGER): INTEGER;
++        VAR S, imm10, J1, J2, imm11: INTEGER;
+
+-        PROCEDURE IsBL (c: Sys.Integer): BOOLEAN;
++        PROCEDURE IsBL (c: INTEGER): BOOLEAN;
+         BEGIN
+             RETURN BITS(c) * {11..15,28,30,31} = {12..15,28,30,31}
+         END IsBL;
+@@ -203,21 +197,21 @@
+     END DecodeBL;
+
+     (* A6.7.14 *)
+-    PROCEDURE EmitBLX* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; m: Sys.Integer);
++    PROCEDURE EmitBLX* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; m: INTEGER);
+     BEGIN
+         ASSERT(m IN {0..14}, 20);
+         code[pc] := 4780H + m * 8; INC(pc)
+     END EmitBLX;
+
+     (* A6.7.15 *)
+-    PROCEDURE EmitBX* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; m: Sys.Integer);
++    PROCEDURE EmitBX* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; m: INTEGER);
+     BEGIN
+         ASSERT(m IN {0..14}, 20);
+         code[pc] := 4700H + m * 8; INC(pc)
+     END EmitBX;
+
+     (* A6.7.17 *)
+-    PROCEDURE EmitCMPIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; n, im: Sys.Integer);
++    PROCEDURE EmitCMPIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; n, im: INTEGER);
+     BEGIN
+         ASSERT(n DIV 8 = 0, 20);
+         ASSERT(im DIV 100H = 0, 21);
+@@ -225,7 +219,7 @@
+     END EmitCMPIm;
+
+     (* A6.7.23 *)
+-    PROCEDURE EmitEORSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitEORSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(m DIV 8 = 0, 20);
+         ASSERT(dn DIV 8 = 0, 21);
+@@ -233,7 +227,7 @@
+     END EmitEORSR;
+
+     (* A6.7.26 *)
+-    PROCEDURE EmitLDRIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, im: Sys.Integer);
++    PROCEDURE EmitLDRIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         IF n = SP THEN
+@@ -247,7 +241,7 @@
+     END EmitLDRIm;
+
+     (* A6.7.28 *)
+-    PROCEDURE EmitLDRR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, m: Sys.Integer);
++    PROCEDURE EmitLDRR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -256,7 +250,7 @@
+     END EmitLDRR;
+
+     (* A6.7.29 *)
+-    PROCEDURE EmitLDRBIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, im: Sys.Integer);
++    PROCEDURE EmitLDRBIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -265,7 +259,7 @@
+     END EmitLDRBIm;
+
+     (* A6.7.30 *)
+-    PROCEDURE EmitLDRBR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, m: Sys.Integer);
++    PROCEDURE EmitLDRBR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -274,7 +268,7 @@
+     END EmitLDRBR;
+
+     (* A6.7.35 *)
+-    PROCEDURE EmitLSLSIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, m, im: Sys.Integer);
++    PROCEDURE EmitLSLSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m, im: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -283,7 +277,7 @@
+     END EmitLSLSIm;
+
+     (* A6.7.36 *)
+-    PROCEDURE EmitLSLSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitLSLSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -291,7 +285,7 @@
+     END EmitLSLSR;
+
+     (* A6.7.37 *)
+-    PROCEDURE EmitLSRSIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, m, im: Sys.Integer);
++    PROCEDURE EmitLSRSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m, im: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -300,7 +294,7 @@
+     END EmitLSRSIm;
+
+     (* A6.7.38 *)
+-    PROCEDURE EmitLSRSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitLSRSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -308,7 +302,7 @@
+     END EmitLSRSR;
+
+     (* A6.7.39 *)
+-    PROCEDURE EmitMOVSIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, im: Sys.Integer);
++    PROCEDURE EmitMOVSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, im: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(im DIV 100H = 0, 21);
+@@ -316,7 +310,7 @@
+     END EmitMOVSIm;
+
+     (* A6.7.40, encoding T2 *)
+-    PROCEDURE EmitMOVSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, m: Sys.Integer);
++    PROCEDURE EmitMOVSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -324,7 +318,7 @@
+     END EmitMOVSR;
+
+     (* A6.7.44 *)
+-    PROCEDURE EmitMULSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dm, n: Sys.Integer);
++    PROCEDURE EmitMULSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dm, n: INTEGER);
+     BEGIN
+         ASSERT(dm DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -332,7 +326,7 @@
+     END EmitMULSR;
+
+     (* A6.7.45 *)
+-    PROCEDURE EmitMVNSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, m: Sys.Integer);
++    PROCEDURE EmitMVNSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, m: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -340,13 +334,13 @@
+     END EmitMVNSR;
+
+     (* A6.7.47 *)
+-    PROCEDURE EmitNOP* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer);
++    PROCEDURE EmitNOP* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER);
+     BEGIN
+         code[pc] := 0BF00H; INC(pc)
+     END EmitNOP;
+
+     (* A6.7.48 *)
+-    PROCEDURE EmitORRSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitORRSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -354,8 +348,8 @@
+     END EmitORRSR;
+
+     (* A6.7.49 *)
+-    PROCEDURE EmitPOP* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; regs: SET);
+-        VAR P: Sys.Integer;
++    PROCEDURE EmitPOP* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; regs: SET);
++        VAR P: INTEGER;
+     BEGIN
+         ASSERT(regs * {8..14,16..31} = {}, 20);
+         ASSERT(regs # {}, 21);
+@@ -364,8 +358,8 @@
+     END EmitPOP;
+
+     (* A6.7.50 *)
+-    PROCEDURE EmitPUSH* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; regs: SET);
+-        VAR M: Sys.Integer;
++    PROCEDURE EmitPUSH* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; regs: SET);
++        VAR M: INTEGER;
+     BEGIN
+         ASSERT(regs * {8..13,15..31} = {}, 20);
+         ASSERT(regs # {}, 21);
+@@ -374,7 +368,7 @@
+     END EmitPUSH;
+
+     (* A6.7.54 *)
+-    PROCEDURE EmitRORSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitRORSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -382,7 +376,7 @@
+     END EmitRORSR;
+
+     (* A6.7.55 *)
+-    PROCEDURE EmitRSBS0* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, n: Sys.Integer);
++    PROCEDURE EmitRSBS0* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -390,7 +384,7 @@
+     END EmitRSBS0;
+
+     (* A6.7.56 *)
+-    PROCEDURE EmitSBCSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; dn, m: Sys.Integer);
++    PROCEDURE EmitSBCSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; dn, m: INTEGER);
+     BEGIN
+         ASSERT(dn DIV 8 = 0, 20);
+         ASSERT(m DIV 8 = 0, 21);
+@@ -398,7 +392,7 @@
+     END EmitSBCSR;
+
+     (* A6.7.59 *)
+-    PROCEDURE EmitSTRIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, im: Sys.Integer);
++    PROCEDURE EmitSTRIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         IF n = SP THEN
+@@ -412,7 +406,7 @@
+     END EmitSTRIm;
+
+     (* A6.7.60 *)
+-    PROCEDURE EmitSTRR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, m: Sys.Integer);
++    PROCEDURE EmitSTRR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -421,7 +415,7 @@
+     END EmitSTRR;
+
+     (* A6.7.61 *)
+-    PROCEDURE EmitSTRBIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, im: Sys.Integer);
++    PROCEDURE EmitSTRBIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, im: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -430,7 +424,7 @@
+     END EmitSTRBIm;
+
+     (* A6.7.62 *)
+-    PROCEDURE EmitSTRBR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; t, n, m: Sys.Integer);
++    PROCEDURE EmitSTRBR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; t, n, m: INTEGER);
+     BEGIN
+         ASSERT(t DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -439,7 +433,7 @@
+     END EmitSTRBR;
+
+     (* A6.7.65 *)
+-    PROCEDURE EmitSUBSIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, n, im: Sys.Integer);
++    PROCEDURE EmitSUBSIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, im: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -447,12 +441,12 @@
+             code[pc] := 1E00H + im * 40H + n * 8 + d; INC(pc)
+         ELSIF (im DIV 100H = 0) & (d = n) THEN
+             code[pc] := 3800H + d * 100H + im; INC(pc)
+-        ELSE HALT(1)
++        ELSE ASSERT(FALSE)
+         END
+     END EmitSUBSIm;
+
+     (* A6.7.66 *)
+-    PROCEDURE EmitSUBSR* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; d, n, m: Sys.Integer);
++    PROCEDURE EmitSUBSR* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; d, n, m: INTEGER);
+     BEGIN
+         ASSERT(d DIV 8 = 0, 20);
+         ASSERT(n DIV 8 = 0, 21);
+@@ -461,412 +455,29 @@
+     END EmitSUBSR;
+
+     (* A6.7.67 *)
+-    PROCEDURE EmitSUBSPIm* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; imm7: Sys.Integer);
++    PROCEDURE EmitSUBSPIm* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; imm7: INTEGER);
+     BEGIN
+         ASSERT(imm7 DIV 80H = 0, 20);
+         code[pc] := 0B080H + imm7; INC(pc)
+     END EmitSUBSPIm;
+
+     (* A6.7.68 *)
+-    PROCEDURE EmitSVC* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer; im: Sys.Integer);
++    PROCEDURE EmitSVC* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER; im: INTEGER);
+     BEGIN
+         ASSERT(im DIV 100H = 0, 20);
+         code[pc] := 0DF00H + im; INC(pc)
+     END EmitSVC;
+
+     (* A6.7.76 *)
+-    PROCEDURE EmitWFI* (VAR code: ARRAY OF Sys.Integer; VAR pc: Sys.Integer);
++    PROCEDURE EmitWFI* (VAR code: ARRAY OF INTEGER; VAR pc: INTEGER);
+     BEGIN
+         code[pc] := 0BF30H; INC(pc)
+     END EmitWFI;
+
+-    PROCEDURE RegRepr* (r: Sys.Integer; (*OUT*)VAR s: ARRAY OF CHAR);
+-    BEGIN
+-        CASE r OF R0: COPY("r0", s)
+-        | R1: COPY("r1", s)
+-        | R2: COPY("r2", s)
+-        | R3: COPY("r3", s)
+-        | R4: COPY("r4", s)
+-        | R5: COPY("r5", s)
+-        | R6: COPY("r6", s)
+-        | R7: COPY("r7", s)
+-        | R8: COPY("r8", s)
+-        | R9: COPY("r9", s)
+-        | R10: COPY("r10", s)
+-        | R11: COPY("r11", s)
+-        | R12: COPY("r12", s)
+-        | SP: COPY("SP", s)
+-        | LR: COPY("LR", s)
+-        | PC: COPY("PC", s)
+-        END
+-    END RegRepr;
+-
+-    PROCEDURE CondRepr* (cond: Sys.Integer; (*OUT*)VAR s: ARRAY OF CHAR);
+-    BEGIN
+-        CASE cond OF EQ: COPY("EQ", s)
+-        | NE: COPY("NE", s)
+-        | CS: COPY("CS", s)
+-        | CC: COPY("CC", s)
+-        | MI: COPY("MI", s)
+-        | PL: COPY("PL", s)
+-        | VS: COPY("VS", s)
+-        | VC: COPY("VC", s)
+-        | HI: COPY("HI", s)
+-        | LS: COPY("LS", s)
+-        | GE: COPY("GE", s)
+-        | LT: COPY("LT", s)
+-        | GT: COPY("GT", s)
+-        | LE: COPY("LE", s)
+-        ELSE COPY("?", s)
+-        END
+-    END CondRepr;
+-
+-    PROCEDURE IsLThumb32* (c: Sys.Integer): BOOLEAN;
++    PROCEDURE IsLThumb32* (c: INTEGER): BOOLEAN;
+     BEGIN
+         RETURN (c DIV 2000H = 7) & (c DIV 800H MOD 4 # 0)
+     END IsLThumb32;
+
+     (* d: decoder state *)
+-    PROCEDURE OpcodeRepr* (VAR d: Sys.Integer; c: Sys.Integer; (*OUT*)VAR s: ARRAY OF CHAR);
+-        VAR w: Sys.Integer;
+-            s0: ARRAY 3 OF CHAR;
+-            a, b: Sys.Integer;
+-
+-        PROCEDURE WStr ((*IN*) s0: ARRAY OF CHAR);
+-            VAR i: Sys.Integer;
+-        BEGIN
+-            i := 0;
+-            WHILE (i < LEN(s0(*$*))) & (s0[i] # 0X) DO
+-                s[w] := s0[i]; INC(w);
+-                INC(i)
+-            END
+-        END WStr;
+-
+-        PROCEDURE WReg (r: Sys.Integer);
+-            VAR s0: ARRAY 4 OF CHAR;
+-        BEGIN
+-            RegRepr(r, s0);
+-            WStr(s0)
+-        END WReg;
+-
+-        PROCEDURE WInt (x: Sys.Integer);
+-            VAR s0: ARRAY 12 OF CHAR;
+-        BEGIN
+-            Strings.IntToStr(x, s0);
+-            WStr(s0)
+-        END WInt;
+-
+-    BEGIN
+-        ASSERT(c DIV 10000H = 0, 20);
+-        w := 0;
+-        IF d = 0 THEN
+-            IF c DIV 4000H = 0 THEN
+-                    (* shift (immediate), add, substract, move, and compare *)
+-                IF c DIV 800H = 0 THEN (* MOVSR | LSLSIm *)
+-                    IF c DIV 40H = 0 THEN (* MOVSR *)
+-                        WStr("MOVS "); WReg(c MOD 8);
+-                        WStr(", "); WReg(c DIV 8 MOD 8)
+-                    ELSE (* LSLSIm *)
+-                        WStr("LSLS "); WReg(c MOD 8);
+-                        WStr(", "); WReg(c DIV 8 MOD 8);
+-                        WStr(", #"); WInt(c DIV 40H)
+-                    END
+-                ELSIF c DIV 800H = 1 THEN (* LSRSIm *)
+-                    WStr("LSRS "); WReg(c MOD 8); WStr(", "); WReg(c DIV 8 MOD 8);
+-                    WStr(", #"); WInt(c DIV 40H MOD 32)
+-                ELSIF c DIV 800H = 2 THEN (* ASRSIm *)
+-                    WStr("ASRS "); WReg(c MOD 8); WStr(", "); WReg(c DIV 8 MOD 8);
+-                    WStr(", #"); WInt(c DIV 40H MOD 32)
+-                ELSIF c DIV 200H = 12 THEN (* ADDSR *)
+-                    WStr("ADDS "); WReg(c MOD 8); WStr(", "); WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8)
+-                ELSIF c DIV 200H = 13 THEN (* SUBSR *)
+-                    WStr("SUBS "); WReg(c MOD 8); WStr(", "); WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8)
+-                ELSIF c DIV 200H = 14 THEN (* ADDSIm (3-bit) *)
+-                    WStr("ADDS "); WReg(c MOD 8); WStr(", "); WReg(c DIV 8 MOD 8);
+-                    WStr(", #"); WInt(c DIV 40H MOD 8)
+-                ELSIF c DIV 200H = 15 THEN (* SUBSIm (3-bit) *)
+-                    WStr("SUBS "); WReg(c MOD 8); WStr(", "); WReg(c DIV 8 MOD 8);
+-                    WStr(", #"); WInt(c DIV 40H MOD 8)
+-                ELSIF c DIV 800H = 4 THEN (* MOVSIm *)
+-                    WStr("MOVS "); WReg(c DIV 100H MOD 8);
+-                    WStr(", #"); WInt(c MOD 100H)
+-                ELSIF c DIV 800H = 5 THEN (* CMPIm *)
+-                    WStr("CMP "); WReg(c DIV 100H MOD 8);
+-                    WStr(", #"); WInt(c MOD 100H)
+-                ELSIF c DIV 800H = 6 THEN (* ADDSIm (8-bit) *)
+-                    WStr("ADDS "); WReg(c DIV 100H MOD 8);
+-                    WStr(", #"); WInt(c MOD 100H)
+-                ELSIF c DIV 800H = 7 THEN (* SUBSIm (8-bit) *)
+-                    WStr("SUBS "); WReg(c DIV 100H MOD 8);
+-                    WStr(", #"); WInt(c MOD 100H)
+-                END
+-            ELSIF c DIV 400H = 16 THEN (* data processing *)
+-                CASE c DIV 40H MOD 16 OF 0: WStr("ANDS")
+-                | 1: WStr("EORS")
+-                | 2: WStr("LSLS")
+-                | 3: WStr("LSRS")
+-                | 4: WStr("ASRS")
+-                | 5: WStr("ADCS")
+-                | 6: WStr("SBCS")
+-                | 7: WStr("RORS")
+-                | 8: WStr("TST")
+-                | 9: WStr("RSBS")
+-                | 10: WStr("CMP")
+-                | 11: WStr("CMN")
+-                | 12: WStr("ORRS")
+-                | 13: WStr("MULS")
+-                | 14: WStr("BICS")
+-                | 15: WStr("MVNS")
+-                END; s[w] := ' '; INC(w);
+-                WReg(c MOD 8); WStr(", "); WReg(c DIV 8 MOD 8);
+-                IF c DIV 40H MOD 16 = 9 THEN (* RSBS *)
+-                    WStr(", #0")
+-                ELSIF c DIV 40H MOD 16 = 13 THEN (* MULS *)
+-                    WStr(", "); WReg(c MOD 8)
+-                END
+-            ELSIF c DIV 400H = 17 THEN
+-                    (* special data instructions and branch and exchange *)
+-                IF c DIV 100H MOD 4 = 0 THEN (* ADDR *)
+-                    a := c DIV 80H MOD 2 * 8 + c MOD 8;
+-                    b := c DIV 8 MOD 10H;
+-                    IF b = SP THEN (* A6.7.5: ADD (SP plus register), encoding T1 *)
+-                        WStr("ADD "); WReg(a); WStr(", SP, "); WReg(a)
+-                    ELSIF a = SP THEN
+-                            (* A6.7.5: ADD (SP plus register), encoding T2 *)
+-                        WStr("ADD SP, "); WReg(b)
+-                    ELSE
+-                        WStr("ADD "); WReg(a); WStr(", "); WReg(b);
+-                        IF (a = PC) & (b = PC) THEN WStr(" (UNPREDICTABLE)") END
+-                    END
+-                ELSIF c DIV 40H MOD 10H = 0 THEN
+-                    WStr("UNPREDICTABLE")
+-                ELSIF (c DIV 40H MOD 10H = 5) OR (c DIV 80H MOD 8H = 3) THEN
+-                        (* CMPR, encoding T2 *)
+-
+-                ELSIF c DIV 100H MOD 4 = 2 THEN (* MOVR *)
+-
+-                ELSIF c DIV 80H MOD 8 = 6 THEN (* BX *)
+-                    IF c MOD 8 = 0 THEN
+-                        WStr("BX "); WReg(c DIV 8 MOD 10H);
+-                        IF c DIV 8 MOD 10H = 15 THEN
+-                            WStr(" (UNPREDICTABLE)")
+-                        END
+-                    END
+-                ELSIF c DIV 80H MOD 8 = 7 THEN (* BLX *)
+-                    IF c MOD 8 = 0 THEN
+-                        WStr("BLX "); WReg(c DIV 8 MOD 10H);
+-                        IF c DIV 8 MOD 10H = 15 THEN
+-                            WStr(" (UNPREDICTABLE)")
+-                        END
+-                    END
+-                END
+-            ELSIF c DIV 800H = 9 THEN (* load from literal pool *)
+-                WStr("LDR "); WReg(c DIV 100H MOD 8); WStr(", [PC, #");
+-                WInt(c MOD 100H * 4); WStr("] ; "); WInt(c MOD 100H * 2)
+-            ELSIF (c DIV 1000H = 5) OR (c DIV 2000H IN {3,4}) THEN
+-                    (* load/store single data item *)
+-                IF c DIV 200H = 28H THEN (* STRR *)
+-                    WStr("STR "); WReg(c MOD 8); WStr(", ["); WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 200H = 29H THEN (* STRHR *)
+-                    WStr("STRH "); WReg(c MOD 8); WStr(", [");
+-                    WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 200H = 2AH THEN (* STRBR *)
+-                    WStr("STRB "); WReg(c MOD 8); WStr(", [");
+-                    WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 200H = 2BH THEN (* LDRSBR *)
+-                    WStr("LDRSB "); WReg(c MOD 8); WStr(", [");
+-                    WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 200H = 2CH THEN (* LDRR *)
+-                    WStr("LDR "); WReg(c MOD 8); WStr(", ["); WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 200H = 2DH THEN (* LDRHR *)
+-                    WStr("LDRH "); WReg(c MOD 8); WStr(", [");
+-                    WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 200H = 2EH THEN (* LDRBR *)
+-                    WStr("LDRB "); WReg(c MOD 8); WStr(", [");
+-                    WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 200H = 2FH THEN (* LDRSHR *)
+-                    WStr("LDRSH "); WReg(c MOD 8); WStr(", [");
+-                    WReg(c DIV 8 MOD 8);
+-                    WStr(", "); WReg(c DIV 40H MOD 8); s[w] := ']'; INC(w)
+-                ELSIF c DIV 800H = 0CH THEN (* STRIm *)
+-                    WStr("STR "); WReg(c MOD 8); WStr(", ["); WReg(c DIV 8 MOD 8);
+-                    IF c DIV 40H MOD 32 # 0 THEN
+-                        WStr(", #"); WInt(c DIV 40H MOD 32); WStr("] ; ");
+-                        WInt(c DIV 40H MOD 32 * 4)
+-                    ELSE s[w] := ']'; INC(w)
+-                    END
+-                ELSIF c DIV 800H = 0DH THEN (* LDRIm *)
+-                    WStr("LDR "); WReg(c MOD 8); WStr(", ["); WReg(c DIV 8 MOD 8);
+-                    IF c DIV 40H MOD 32 # 0 THEN
+-                        WStr(", #"); WInt(c DIV 40H MOD 32); WStr("] ; ");
+-                        WInt(c DIV 40H MOD 32 * 4)
+-                    ELSE s[w] := ']'; INC(w)
+-                    END
+-                ELSIF c DIV 800H = 0EH THEN (* STRBIm *)
+-                    WStr("STRB "); WReg(c MOD 8);
+-                    WStr(", ["); WReg(c DIV 8 MOD 8);
+-                    IF c DIV 40H MOD 32 # 0 THEN
+-                        WStr(", #"); WInt(c DIV 40H MOD 32)
+-                    END; s[w] := ']'; INC(w)
+-                ELSIF c DIV 800H = 0FH THEN (* LDRBIm *)
+-                    WStr("LDRB "); WReg(c MOD 8);
+-                    WStr(", ["); WReg(c DIV 8 MOD 8);
+-                    IF c DIV 40H MOD 32 # 0 THEN
+-                        WStr(", #"); WInt(c DIV 40H MOD 32)
+-                    END; s[w] := ']'; INC(w)
+-                ELSIF c DIV 800H = 10H THEN (* STRHIm *)
+-
+-                ELSIF c DIV 800H = 11H THEN (* LDRHIm *)
+-
+-                ELSIF c DIV 800H = 12H THEN (* STRIm, SP *)
+-                    WStr("STR "); WReg(c DIV 100H MOD 8); WStr(", [SP");
+-                    IF c MOD 100H # 0 THEN WStr(", #");
+-                        WInt(c MOD 100H); WStr("] ; "); WInt(c MOD 100H * 4)
+-                    ELSE s[w] := ']'; INC(w)
+-                    END
+-                ELSIF c DIV 800H = 13H THEN (* LDRIm, SP *)
+-                    WStr("LDR "); WReg(c DIV 100H MOD 8); WStr(", [SP");
+-                    IF c MOD 100H # 0 THEN WStr(", #");
+-                        WInt(c MOD 100H); WStr("] ; "); WInt(c MOD 100H * 4)
+-                    ELSE s[w] := ']'; INC(w)
+-                    END
+-                END
+-            ELSIF c DIV 800H = 16 + 4 THEN (* ADR *)
+-
+-            ELSIF c DIV 800H = 16 + 5 THEN (* ADDSPIm, encoding T1 *)
+-                WStr("ADD "); WReg(c DIV 100H MOD 8); WStr(", SP, #");
+-                WInt(c MOD 100H);
+-                IF c MOD 100H # 0 THEN
+-                    WStr(" ; "); WInt(c MOD 100H * 4)
+-                END
+-            ELSIF c DIV 1000H = 0BH THEN (* miscellaneous 16-bit instructions *)
+-                c := c MOD 1000H;
+-                IF c DIV 80H = 0 THEN (* ADDSPIm, encoding T2 *)
+-                    WStr("ADD SP, SP, #"); WInt(c MOD 80H);
+-                    IF c MOD 80H # 0 THEN
+-                        WStr(" ; "); WInt(c MOD 80H * 4)
+-                    END
+-                ELSIF c DIV 80H = 1 THEN (* SUBSPIm *)
+-                    WStr("SUB SP, SP, #"); WInt(c MOD 80H);
+-                    IF c MOD 80H # 0 THEN
+-                        WStr(" ; "); WInt(c MOD 80H * 4)
+-                    END
+-                ELSIF c DIV 40H = 8 THEN (* SXTH *)
+-
+-                ELSIF c DIV 40H = 9 THEN (* SXTB *)
+-
+-                ELSIF c DIV 40H = 10 THEN (* UXTH *)
+-
+-                ELSIF c DIV 40H = 11 THEN (* UXTB *)
+-
+-                ELSIF c DIV 200H = 2 THEN (* PUSH *)
+-                    WStr("PUSH {");
+-                    a := 0; b := 0;
+-                    WHILE a < 8 DO
+-                        IF a IN BITS(c MOD 100H) THEN
+-                            IF b # 0 THEN WStr(", ") END;
+-                            WReg(a);
+-                            INC(b)
+-                        END;
+-                        INC(a)
+-                    END;
+-                    IF ODD(c DIV 100H) THEN
+-                        IF b # 0 THEN WStr(", ") END;
+-                        WReg(LR);
+-                        INC(b)
+-                    END;
+-                    s[w] := '}'; INC(w);
+-                    IF b < 1 THEN
+-                        WStr(" (UNPREDICTABLE)")
+-                    END
+-                ELSIF c DIV 20H = 32 + 16 + 3 THEN (* CPS *)
+-
+-                ELSIF c DIV 40H = 40 THEN (* REV *)
+-
+-                ELSIF c DIV 40H = 41 THEN (* REV16 *)
+-
+-                ELSIF c DIV 40H = 43 THEN (* REVSH *)
+-
+-                ELSIF c DIV 200H = 6 THEN (* POP *)
+-                    WStr("POP {");
+-                    a := 0; b := 0;
+-                    WHILE a < 8 DO
+-                        IF a IN BITS(c MOD 100H) THEN
+-                            IF b # 0 THEN WStr(", ") END;
+-                            WReg(a);
+-                            INC(b)
+-                        END;
+-                        INC(a)
+-                    END;
+-                    IF ODD(c DIV 100H) THEN
+-                        IF b # 0 THEN WStr(", ") END;
+-                        WReg(PC);
+-                        INC(b)
+-                    END;
+-                    s[w] := '}'; INC(w);
+-                    IF b < 1 THEN
+-                        WStr(" (UNPREDICTABLE)")
+-                    END
+-                ELSIF c DIV 100H = 14 THEN (* BKPT *)
+-
+-                ELSIF c DIV 100H = 15 THEN (* hint instructions *)
+-                    IF c MOD 10H # 0 THEN WStr("UNDEFINED")
+-                    ELSE
+-                        CASE c DIV 10H MOD 10H OF 0: WStr("NOP")
+-                        | 1: WStr("YIELD")
+-                        | 2: WStr("WFE")
+-                        | 3: WStr("WFI")
+-                        | 4: WStr("SEV")
+-                        ELSE
+-                        END
+-                    END
+-                END
+-            ELSIF c DIV 800H = 16 + 8 THEN (* store multiple registers *)
+-
+-            ELSIF c DIV 800H = 16 + 9 THEN (* load multiple registers *)
+-
+-            ELSIF c DIV 1000H = 0DH THEN (* conditional branch, and SVC *)
+-                IF c DIV 100H MOD 10H = 15 THEN
+-                    WStr("SVC #"); WInt(c MOD 100H)
+-                ELSIF c DIV 100H MOD 10H = 14 THEN
+-                    WStr("UNDEFINED")
+-                ELSE s[w] := 'B'; INC(w);
+-                    CondRepr(c DIV 100H MOD 10H, s0);
+-                    WStr(s0); s[w] := ' '; INC(w);
+-                    WInt((c * 1000000H) DIV 1000000H); WStr(" ; ");
+-                    WInt((c * 1000000H) DIV 1000000H + 1)
+-                END
+-            ELSIF c DIV 800H = 16 + 12 THEN (* unconditional branch *)
+-                WStr("B "); WInt((c * 200000H) DIV 200000H);
+-                WStr(" ; "); WInt((c * 200000H) DIV 200000H + 1)
+-            ELSIF IsLThumb32(c) THEN (* 32-bit Thumb instruction *)
+-                d := 10000H + c;
+-                WStr("...")
+-            END
+-        ELSIF d DIV 10000H = 1 THEN
+-            c := 10000H * c + d MOD 10000H; d := 0;
+-            IF c DIV 800H MOD 2 = 1 THEN
+-                WStr("UNDEFINED")
+-            ELSIF 31 IN BITS(c) THEN (* branch and miscellaneous control *)
+-                a := DecodeBL(c);
+-                ASSERT(a MOD 2 = 0, 102);
+-                WStr("BL "); WInt(a);
+-                IF a # 0 THEN WStr(" ; "); WInt(a DIV 2) END
+-            ELSE
+-                WStr("UNDEFINED")
+-            END
+-        ELSE HALT(1)
+-        END;
+-        s[w] := 0X
+-    END OpcodeRepr;
+-
+ END O7ARMv6M.
+--- a/O7ARMv6MG.Mod
++++ b/O7ARMv6MG.Mod
+@@ -34,16 +34,11 @@
+                 register procedures https://github.com/aixp/ProjectOberon2013/commit/873fe7ef74a2c41592f9904ad7c3893e4a368d58
+     *)
+
+-    IMPORT SYSTEM, Files := Files07, ORS := O7S, ORB := O7B, ARMv6M := O7ARMv6M, Sys := System, RedirFiles;
++    IMPORT SYSTEM, Files, ORS := O7S, ORB := O7B, ARMv6M := O7ARMv6M;
+     (*Code generator for Oberon compiler for RISC processor.
+          Procedural interface to Parser OSAP; result in array "code".
+          Procedure Close writes code-files*)
+
+-    TYPE
+-        LONGINT = Sys.Integer;
+-        INTEGER = Sys.Integer;
+-        BYTE = CHAR;
+-
+     CONST WordSize* = 4;
+
+         parblksize0Proc* = 0; parblksize0Int* = 0;
+@@ -66,8 +61,8 @@
+         TYPE Item* = RECORD
+             mode*: INTEGER;
+             type*: ORB.Type;
+-            a-, b-, r: LONGINT;
+-            rdo-: BOOLEAN   (*read only*)
++            a*, b*, r: LONGINT;
++            rdo*: BOOLEAN   (*read only*)
+         END ;
+
+     (* Item forms and meaning of fields:
+@@ -80,7 +75,7 @@
+         RegI     regno   off         -
+         Cond    cond     Fchain Tchain  *)
+
+-    VAR pc-, varsize: LONGINT;   (*program counter, data index*)
++    VAR pc*, varsize: LONGINT;   (*program counter, data index*)
+         tdx, strx: LONGINT;
+         entry: LONGINT;  (*main entry point*)
+         RH: LONGINT;    (*available registers R[0] ... R[H-1]*)
+@@ -108,19 +103,22 @@
+         RETURN SYSTEM.VAL(INTEGER, x)
+     END ORDSET;
+
+-    PROCEDURE LSL (x, n: INTEGER): INTEGER;
+-    BEGIN RETURN SYSTEM.LSH(x, n)
+-    END LSL;
++    PROCEDURE ShiftBits (x, n: INTEGER): INTEGER;
++    VAR y: INTEGER;
++    BEGIN
++      IF n < 0 THEN y := LSR(x, -n) ELSE y := LSL(x, n) END;
++      RETURN y
++    END ShiftBits;
+
+     (*instruction assemblers according to formats*)
+
+     (* encode register *)
+     PROCEDURE ER (a: INTEGER): INTEGER;
++    VAR r: INTEGER;
+     BEGIN
+-        IF a = SB THEN RETURN 3
+-        ELSIF a = 3 THEN RETURN SB
+-        ELSE RETURN a
+-        END
++      r := a;
++      IF a = SB THEN r := 3 ELSIF a = 3 THEN r := SB END;
++      RETURN r
+     END ER;
+
+     PROCEDURE ERs (s: SET): SET;
+@@ -136,11 +134,11 @@
+
+     (* decode register *)
+     PROCEDURE DR (a: INTEGER): INTEGER;
++    VAR r: INTEGER;
+     BEGIN
+-        IF a = SB THEN RETURN 3
+-        ELSIF a = 3 THEN RETURN SB
+-        ELSE RETURN a
+-        END
++      r := a;
++      IF a = SB THEN r := 3 ELSIF a = 3 THEN r := SB END;
++      RETURN r
+     END DR;
+
+     PROCEDURE UpdateFlags (a: INTEGER);
+@@ -210,9 +208,9 @@
+                     ASSERT(b = 0, 101);
+                     ASSERT(c IN {0,1}, 102);
+                     IF c = 0 THEN
+-                        HALT(103)
++                        ORS.Mark("unsupported Thumb instruction or operand")
+                     ELSE (* c = 1 *)
+-                        HALT(126) (* TODO *)
++                        ORS.Mark("unsupported Thumb instruction or operand") (* TODO *)
+                     END
+                 END
+             | Lsl: (* R.a := R.b <- R.c *)
+@@ -273,7 +271,7 @@
+                     ARMv6M.EmitANDSR(armcode, pc, ER(a), ER(c))
+                 ELSIF a = c THEN
+                     ARMv6M.EmitANDSR(armcode, pc, ER(a), ER(b))
+-                ELSIF b = c THEN HALT(1) (* R.a := R.b *)
++                ELSIF b = c THEN ORS.Mark("unsupported Thumb instruction or operand") (* R.a := R.b *)
+                 ELSE
+                     Put00(0, Mov, a, 0, b);
+                     ARMv6M.EmitANDSR(armcode, pc, ER(a), ER(c))
+@@ -303,7 +301,7 @@
+                     ARMv6M.EmitORRSR(armcode, pc, ER(a), ER(c))
+                 ELSIF a = c THEN
+                     ARMv6M.EmitORRSR(armcode, pc, ER(a), ER(b))
+-                ELSIF b = c THEN HALT(1) (* R.a := R.b *)
++                ELSIF b = c THEN ORS.Mark("unsupported Thumb instruction or operand") (* R.a := R.b *)
+                 ELSE
+                     Put00(0, Mov, a, 0, b);
+                     ARMv6M.EmitORRSR(armcode, pc, ER(a), ER(c))
+@@ -315,7 +313,7 @@
+                     ARMv6M.EmitEORSR(armcode, pc, ER(a), ER(c))
+                 ELSIF a = c THEN
+                     ARMv6M.EmitEORSR(armcode, pc, ER(a), ER(b))
+-                ELSIF b = c THEN HALT(1)
++                ELSIF b = c THEN ORS.Mark("unsupported Thumb instruction or operand")
+                 ELSE
+                     Put00(0, Mov, a, 0, b);
+                     ARMv6M.EmitEORSR(armcode, pc, ER(a), ER(c))
+@@ -337,14 +335,14 @@
+                     ELSIF a = c THEN
+                         ARMv6M.EmitADDR(armcode, pc, ER(a), ER(b));
+                         IF S = 1 THEN UpdateFlags(a) END
+-                    ELSE HALT(126)
++                    ELSE ORS.Mark("unsupported Thumb instruction or operand")
+                     END
+                 ELSE (* with carry *)
+                     IF a = b THEN
+                         ARMv6M.EmitADCSR(armcode, pc, ER(a), ER(c))
+                     ELSIF a = c THEN
+                         ARMv6M.EmitADCSR(armcode, pc, ER(a), ER(b))
+-                    ELSE HALT(126)
++                    ELSE ORS.Mark("unsupported Thumb instruction or operand")
+                     END
+                 END
+             | Sub: (* R.a := R.b - R.c *)
+@@ -362,7 +360,7 @@
+                     ASSERT(a = b, 126);
+                     ARMv6M.EmitMULSR(armcode, pc, ER(a), ER(c))
+                 ELSE
+-                    HALT(126)
++                    ORS.Mark("unsupported Thumb instruction or operand")
+                 END
+             | Div: (* R.a := R.b div R.c *)
+                 ASSERT(~u, 103);
+@@ -395,12 +393,12 @@
+         IF a # SP THEN
+             shift := 0;
+             WHILE (shift < 32) & ~(
+-                (SYSTEM.LSH(im, -shift) DIV 100H = 0)
+-                & (im = SYSTEM.LSH(SYSTEM.LSH(im, -shift), shift))
++                (ShiftBits(im, -shift) DIV 100H = 0)
++                & (im = ShiftBits(ShiftBits(im, -shift), shift))
+             ) DO INC(shift)
+             END;
+             IF shift < 32 THEN
+-                ARMv6M.EmitMOVSIm(armcode, pc, ER(a), SYSTEM.LSH(im, -shift));
++                ARMv6M.EmitMOVSIm(armcode, pc, ER(a), ShiftBits(im, -shift));
+                 IF shift # 0 THEN
+                     ARMv6M.EmitLSLSIm(armcode, pc, ER(a), ER(a), shift)
+                 END
+@@ -412,12 +410,12 @@
+                 ARMv6M.EmitSUBSIm(armcode, pc, ER(a), ER(a), -im)
+             ELSE
+                 shift := 8;
+-                WHILE (shift < 32) & (SYSTEM.ROT(im DIV 100H * 100H, -shift) DIV 100H # 0) DO INC(shift) END;
++                WHILE (shift < 32) & (ROR(im DIV 100H * 100H, shift) DIV 100H # 0) DO INC(shift) END;
+                 IF shift < 32 THEN
+                     ASSERT(im =
+-                        SYSTEM.LSH(SYSTEM.ROT(im DIV 100H * 100H, -shift), shift)
++                        ShiftBits(ROR(im DIV 100H * 100H, shift), shift)
+                         + im MOD 100H);
+-                    ARMv6M.EmitMOVSIm(armcode, pc, ER(a), SYSTEM.ROT(im DIV 100H * 100H, -shift));
++                    ARMv6M.EmitMOVSIm(armcode, pc, ER(a), ROR(im DIV 100H * 100H, shift));
+                     ARMv6M.EmitLSLSIm(armcode, pc, ER(a), ER(a), shift);
+                     ARMv6M.EmitADDSIm(armcode, pc, ER(a), ER(a), im MOD 100H)
+                 ELSE
+@@ -739,7 +737,7 @@
+                         ARMv6M.EmitSTRBIm(armcode, pc, ER(a), ER(r), off)
+                     END
+                 END
+-            ELSE HALT(1) (* invalid operation *)
++            ELSE ORS.Mark("unsupported Thumb instruction or operand") (* invalid operation *)
+             END
+
+         END
+@@ -751,42 +749,46 @@
+     END Put2;
+
+     PROCEDURE CondRISCToARM (cond: INTEGER): INTEGER;
++    VAR result: INTEGER;
+     BEGIN
+-        CASE cond OF MI: RETURN ARMv6M.MI
+-        | EQ: RETURN ARMv6M.EQ
+-        | 2: RETURN ARMv6M.CC
+-        | LT: RETURN ARMv6M.LT
+-        | LE: RETURN ARMv6M.LE
+-        | 7: RETURN ARMv6M.AL
+-        | PL: RETURN ARMv6M.PL
+-        | NE: RETURN ARMv6M.NE
+-        | 10: RETURN ARMv6M.CS
+-        | GE: RETURN ARMv6M.GE
+-        | GT: RETURN ARMv6M.GT
+-        (* | 15: RETURN 15 *)
++        CASE cond OF MI: result := ARMv6M.MI
++        | EQ: result := ARMv6M.EQ
++        | 2: result := ARMv6M.CC
++        | LT: result := ARMv6M.LT
++        | LE: result := ARMv6M.LE
++        | 7: result := ARMv6M.AL
++        | PL: result := ARMv6M.PL
++        | NE: result := ARMv6M.NE
++        | 10: result := ARMv6M.CS
++        | GE: result := ARMv6M.GE
++        | GT: result := ARMv6M.GT
++        (* | 15: result := 15 *)
+         END
++    RETURN result
+     END CondRISCToARM;
+
+ (*
+     PROCEDURE CondARMToRISC (armcond: INTEGER): INTEGER;
+     BEGIN
+-        CASE armcond OF ARMv6M.EQ: RETURN EQ
+-        | ARMv6M.NE: RETURN NE
+-        | ARMv6M.CS: RETURN 10
+-        | ARMv6M.CC: RETURN 2
+-        | ARMv6M.MI: RETURN MI
+-        | ARMv6M.PL: RETURN PL
+-        | ARMv6M.GE: RETURN GE
+-        | ARMv6M.LT: RETURN LT
+-        | ARMv6M.GT: RETURN GT
+-        | ARMv6M.LE: RETURN LE
+-        | ARMv6M.AL: RETURN 7
+-        (* | 15: RETURN 15 *)
++        CASE armcond OF ARMv6M.EQ: result := EQ
++        | ARMv6M.NE: result := NE
++        | ARMv6M.CS: result := 10
++        | ARMv6M.CC: result := 2
++        | ARMv6M.MI: result := MI
++        | ARMv6M.PL: result := PL
++        | ARMv6M.GE: result := GE
++        | ARMv6M.LT: result := LT
++        | ARMv6M.GT: result := GT
++        | ARMv6M.LE: result := LE
++        | ARMv6M.AL: result := 7
++        (* | 15: result := 15 *)
+         END
+     END CondARMToRISC;
+ *)
+
+-    PROCEDURE ^ negated(cond: LONGINT): LONGINT;
++    PROCEDURE negated(cond: LONGINT): LONGINT;
++    BEGIN RETURN (cond + 8) MOD 16
++    END negated;
+
+     PROCEDURE Put3 (op, cond, off: LONGINT);
+         VAR S, imm10, J1, J2, imm11, imm6: INTEGER;
+@@ -805,8 +807,8 @@
+                     ARMv6M.EmitBX(armcode, pc, ER(off))
+                 ELSIF off = 10H THEN
+                     (* return from interrupt *)
+-                    HALT(126)
+-                ELSE HALT(1)
++                    ORS.Mark("unsupported Thumb instruction or operand")
++                ELSE ORS.Mark("unsupported Thumb instruction or operand")
+                 END
+             | BLR:
+                 IF off MOD 10H = MT THEN (* Trap or New *)
+@@ -864,7 +866,7 @@
+                 INCL(RM, LNK);
+
+                 IF cond # 7 THEN
+-                    HALT(126)
++                    ORS.Mark("unsupported Thumb instruction or operand")
+                 ELSE
+                         IF off # 0 THEN DEC(off) END;
+                     ARMv6M.EmitBL(armcode, pc, off)
+@@ -896,12 +898,6 @@
+
+     (*handling of forward reference, fixups of branch addresses and constant tables*)
+
+-    PROCEDURE negated(cond: LONGINT): LONGINT;
+-    BEGIN
+-        IF cond < 8 THEN cond := cond+8 ELSE cond := cond-8 END ;
+-        RETURN cond
+-    END negated;
+-
+     PROCEDURE invalSB;
+     BEGIN curSB := 1
+     END invalSB;
+@@ -962,6 +958,15 @@
+             armcode[pc] := ((op+12) * 10H + cond) * 1000000H + (off MOD 1000000H); INC(pc)
+         END Put3orig;
+
++  PROCEDURE ImportFixup(kind, bank, entry: INTEGER);
++  BEGIN
++    IF (bank > 0) & (bank < 16) & (entry >= 0) & (entry < 256) & (pc-fixorgP < 1000H) THEN
++      armcode[pc] := LSL(kind, 24) + (bank * 100H + entry) * 1000H + pc-fixorgP;
++      INC(pc); armcode[pc] := 00FFFFFFH; fixorgP := pc; INC(pc)
++    ELSE ORS.Mark("import procedure relocation out of range")
++    END
++  END ImportFixup;
++
+     PROCEDURE GetSB (base: LONGINT);
+     BEGIN
+         IF (version # 0) & ((base # curSB) OR (base # 0)) THEN
+@@ -987,10 +992,13 @@
+                     ELSIF x.r = 0 THEN Put3(BL, 7, 0);
+                         ASSERT(x.a MOD 2 = 0, 100);
+                         Put10(S, Sub, RH, LNK, (pc*4 - x.a) DIV 2)
+-                    ELSE GetSB(x.r);
+-                        INCL(RM, RH);
+-                        Put1orig(Add, ER(RH), ER(SB), x.a + 100H); (*mark as progbase-relative*)
+-                        armcode[pc] := 00FFFFFFH; INC(pc)
++          ELSE
++            (* LDR literal followed by a branch over its aligned 32-bit value. *)
++            IF ODD(pc) THEN ARMv6M.EmitNOP(armcode, pc) END;
++            INCL(RM, RH);
++            armcode[pc] := 4800H + ER(RH) * 100H; INC(pc);
++            ARMv6M.EmitB(armcode, pc, 1);
++            ImportFixup(0F6H, -x.r, x.a)
+                     END
+                 (*
+                 ELSIF (x.a <= 0FFFFH) & (x.a >= -10000H) THEN Put1(Mov, RH, 0, x.a)
+@@ -1077,7 +1085,7 @@
+             ELSE load(x);
+                 IF ~IsFlagsUp0(x.r) THEN
+                     Put1(Cmp, x.r, x.r, 0)
+-                (* ELSE HALT(1) *)
++                (* ELSE ORS.Mark("unsupported Thumb instruction or operand") *)
+                 END;
+                 x.r := NE; DEC(RH)
+             END ;
+@@ -1191,7 +1199,7 @@
+                 Put20(0, Ldr, RH, SP, x.a + frame);
+                 Put0(Add, y.r, RH, y.r); x.mode := RegI; x.r := y.r; x.a := x.b
+             ELSIF x.mode = RegI THEN Put0(Add, x.r, x.r, y.r); DEC(RH)
+-            ELSE HALT(100)
++            ELSE ORS.Mark("unsupported Thumb instruction or operand")
+                 (* if reached, then restore back:
+                     load0(0,y) -> load(y)
+                     IF s = 4...: Put10(0 -> Put1( ; Put10(0->Put1a
+@@ -1266,7 +1274,7 @@
+             IF varpar THEN Put20(0, Ldr, RH, SP, x.a+4+frame)
+             ELSE load(x);
+                 pc0 := pc; Put3orig(BC, EQ, 0); (*NIL belongs to every pointer type*)
+-                Put20(0, Ldr, RH, x.r, -8)
++                Put10(0, Sub, RH, x.r, 8); Put20(0, Ldr, RH, RH, 0)
+             END ;
+             Put20(0, Ldr, RH, RH, T.nofpar*4); incR;
+             loadTypTagAdr0(0, T);   (*tag of T*)
+@@ -1325,7 +1333,7 @@
+             END
+         ELSIF x.type.form = ORB.Real THEN
+             IF x.mode = ORB.Const THEN x.a := x.a + 7FFFFFFFH + 1
+-            ELSE load0(0, x); Put10(0, Mov, RH, 0, 0); Put0(Fsb, x.r, RH, x.r)
++            ELSE load0(0, x); Put1a(Xor, x.r, x.r, 80000000H)
+             END
+         ELSE (*form = Set*)
+             IF x.mode = ORB.Const THEN x.a := -x.a-1
+@@ -1483,15 +1491,25 @@
+
+     (* Code generation for REAL operators *)
+
+-    PROCEDURE RealOp*(op: INTEGER; VAR x, y: Item);  (* x := x op y *)
+-    BEGIN load0(0, x); load0(0, y);
+-        IF op = ORS.plus THEN Put0(Fad, RH-2, x.r, y.r)
+-        ELSIF op = ORS.minus THEN Put0(Fsb, RH-2, x.r, y.r)
+-        ELSIF op = ORS.times THEN Put0(Fml, RH-2, x.r, y.r)
+-        ELSIF op = ORS.rdiv THEN Put0(Fdv, RH-2, x.r, y.r)
+-        END;
+-        DEC(RH); x.r := RH-1
+-    END RealOp;
++  (* The immediate following SVC encodes the physical registers. The runtime
++     consumes it and advances the exception return PC past it. *)
++  PROCEDURE SoftReal(service, dest, lhs, rhs, relation: INTEGER);
++  BEGIN
++    ARMv6M.EmitSVC(armcode, pc, service);
++    armcode[pc] := ER(dest) + 8*ER(lhs) + 64*ER(rhs) + 512*relation; INC(pc)
++  END SoftReal;
++
++  PROCEDURE RealOp*(op: INTEGER; VAR x, y: Item);
++    VAR service: INTEGER;
++  BEGIN
++    IF op = ORS.plus THEN service := 17
++    ELSIF op = ORS.minus THEN service := 18
++    ELSIF op = ORS.times THEN service := 19
++    ELSE service := 20
++    END;
++    load0(0, x); load0(0, y);
++    SoftReal(service, RH-2, x.r, y.r, 0); DEC(RH); x.r := RH-1
++  END RealOp;
+
+     (* Code generation for set operators *)
+
+@@ -1573,7 +1591,7 @@
+             IF (y.a # 0) (* OR ~(op IN {ORS.eql, ORS.neq}) *) OR ~IsCmp00(x.r) THEN
+                 IF IsCmp00(x.r) THEN DEC(pc) END;
+                 Put1a(Cmp, x.r, x.r, y.a)
+-            (* ELSE HALT(1) *)
++            (* ELSE ORS.Mark("unsupported Thumb instruction or operand") *)
+             END;
+             DEC(RH)
+         ELSE
+@@ -1610,15 +1628,12 @@
+     END SetRelation;
+ *)
+
+-    PROCEDURE RealRelation*(op: INTEGER; VAR x, y: Item); (* x := x < y *)
+-    BEGIN
+-        IF (y.mode = ORB.Const) & (y.a = 0) THEN
+-            load(x); Put1a(Cmp, x.r, x.r, y.a);
+-            DEC(RH)
+-        ELSE load0(0, x); load0(0, y); Put0(Fsb, x.r, x.r, y.r); DEC(RH, 2)
+-        END ;
+-        SetCC(x, relmap[op - ORS.eql])
+-    END RealRelation;
++  PROCEDURE RealRelation*(op: INTEGER; VAR x, y: Item);
++  BEGIN
++    load0(0, x); load0(0, y);
++    SoftReal(23, x.r, x.r, y.r, op - ORS.eql);
++    DEC(RH, 2); SetCC(x, NE)
++  END RealRelation;
+
+     PROCEDURE StringRelation*(op: INTEGER; VAR x, y: Item); (* x := x < y *)
+         (*x, y are char arrays or strings*)
+@@ -1819,19 +1834,7 @@
+     BEGIN (*x.type.form = ORB.Proc*)
+         IF x.mode = ORB.Const THEN
+             IF x.r >= 0 THEN Put3(BL, 7, (x.a DIV 4)-pc-1)
+-            ELSE (*imported*)
+-(*
+-                IF pc - fixorgP < 1000H THEN
+-*)
+-                IF ((-x.r) DIV 10H = 0) (* mno *)
+-                        & (x.a DIV 100H = 0) (* pno *)
+-                        & ((pc-fixorgP) DIV 1000H = 0) (* disp *) THEN
+-                    (* will be fixed up by linker/loader *)
+-                    Put3orig(BL, 7, ((-x.r) * 100H + x.a) * 1000H + pc-fixorgP);
+-                    armcode[pc] := 00FFFFFFH; INC(pc);
+-                    fixorgP := pc-1
+-                ELSE ORS.Mark("fixup impossible")
+-                END
++      ELSE ImportFixup(0F7H, -x.r, x.a)
+             END
+         ELSE
+             IF x.mode <= ORB.Par THEN
+@@ -1961,6 +1964,10 @@
+         Trap(cond, 7); FixLink(x.b)
+     END Assert;
+
++  PROCEDURE LogByte*(VAR x: Item);
++  BEGIN load0(0, x); ARMv6M.EmitSVC(armcode, pc, 16); RH := 0
++  END LogByte;
++
+     PROCEDURE New*(VAR x: Item);
+     BEGIN loadAdr0(0, x); loadTypTagAdr0(0, x.type.base); Trap(7, 0); RH := 0; invalSB
+     END New;
+@@ -2030,9 +2037,12 @@
+     PROCEDURE Abs*(VAR x: Item);
+         VAR pc0: LONGINT;
+     BEGIN
+-        IF x.mode = ORB.Const THEN x.a := ABS(x.a)
+-        ELSE load0(0, x);
+-            IF x.type.form = ORB.Real THEN Put10(0, Lsl, x.r, x.r, 1); Put1(Ror, x.r, x.r, 1)
++        IF x.mode = ORB.Const THEN
++      IF x.type.form = ORB.Real THEN x.a := SYSTEM.VAL(INTEGER, SYSTEM.VAL(SET, x.a) * {0..30})
++      ELSE x.a := ABS(x.a)
++      END
++    ELSE load0(0, x);
++      IF x.type.form = ORB.Real THEN Put1a(And, x.r, x.r, 7FFFFFFFH)
+             ELSE
+                 Put1(Cmp, x.r, x.r, 0);
+                 pc0 := pc; Put3orig(BC, GE, 0);
+@@ -2047,13 +2057,13 @@
+     BEGIN load0(0, x); Put1(And, x.r, x.r, 1); SetCC(x, NE); DEC(RH)
+     END Odd;
+
+-    PROCEDURE Floor*(VAR x: Item);
+-    BEGIN load0(0, x); Put10(0, Mov+U, RH, 0, 4B00H); Put0(Fad+V, x.r, x.r, RH)
+-    END Floor;
+-
+-    PROCEDURE Float*(VAR x: Item);
+-    BEGIN load0(0, x); Put10(0, Mov+U, RH, 0, 4B00H);   Put0(Fad+U, x.r, x.r, RH)
+-    END Float;
++  PROCEDURE Floor*(VAR x: Item);
++  BEGIN load0(0, x); SoftReal(22, x.r, x.r, x.r, 0)
++  END Floor;
++
++  PROCEDURE Float*(VAR x: Item);
++  BEGIN load0(0, x); SoftReal(21, x.r, x.r, x.r, 0)
++  END Float;
+
+     PROCEDURE Ord*(VAR x: Item);
+     BEGIN
+@@ -2178,7 +2188,7 @@
+     PROCEDURE FindPtrs(VAR R: Files.Rider; typ: ORB.Type; adr: LONGINT);
+         VAR fld: ORB.Object; i, s: LONGINT;
+     BEGIN
+-        IF (typ.form = ORB.Pointer) OR (typ.form = ORB.NilTyp) THEN Files.WriteLInt(R, adr)
++        IF (typ.form = ORB.Pointer) OR (typ.form = ORB.NilTyp) THEN Files.WriteInt(R, adr)
+         ELSIF typ.form = ORB.Record THEN
+             fld := typ.dsc;
+             WHILE fld # NIL DO FindPtrs(R, fld.type, fld.val + adr); fld := fld.next END
+@@ -2188,16 +2198,20 @@
+         END
+     END FindPtrs;
+
++  PROCEDURE Finish*;
++  BEGIN
++        FixRng(0, pc);
++        IF version = 0 THEN Put3(BC, 7, -1) (*RISC-0*)
++        ELSE ARMv6M.EmitPOP(armcode, pc, {ARMv6M.PC})
++        END;
++  END Finish;
++
+     PROCEDURE Close* (VAR modid: ORS.Ident; key, nofent: LONGINT);
+         VAR obj: ORB.Object;
+             i, comsize, nofimps, nofptrs, size: LONGINT;
+             name: ORS.IdentPath;
+             F: Files.File; R: Files.Rider;
+-    BEGIN   (*exit code*)
+-        FixRng(0, pc);
+-        IF version = 0 THEN Put3(BC, 7, -1) (*RISC-0*)
+-        ELSE ARMv6M.EmitPOP(armcode, pc, {ARMv6M.PC})
+-        END;
++    BEGIN
+         obj := ORB.topScope.next; nofimps := 0; comsize := 4; nofptrs := 0;
+         WHILE obj # NIL DO
+             IF (obj.class = ORB.Mod) & (obj.dsc # ORB.system) THEN INC(nofimps) (*count imports*)
+@@ -2211,44 +2225,44 @@
+         END;
+         size := varsize + strx + comsize + (pc + nofimps + nofent + nofptrs + 1)*4; (*varsize includes type descriptors*)
+
+-        ORB.MakeFileName(name, modid, ".a6m"); (*write code file*)
+-        F := RedirFiles.New(name); Files.Set(R, F, 0); Files.WriteString(R, modid); Files.WriteLInt(R, key); Files.Write(R, CHR(version));
+-        Files.WriteLInt(R, size);
++        ORB.MakeFileName(name, modid, ".rm0"); (*write code file*)
++        F := Files.New(name); Files.Set(R, F, 0); Files.WriteInt(R, 304D4F50H); Files.WriteString(R, modid); Files.WriteInt(R, key); Files.Write(R, CHR(version));
++        Files.WriteInt(R, size);
+         obj := ORB.topScope.next;
+         WHILE (obj # NIL) & (obj.class = ORB.Mod) DO    (*imports*)
+-            IF obj.dsc # ORB.system THEN Files.WriteString(R, obj(ORB.Module).orgname); Files.WriteLInt(R, obj.val) END ;
++            IF obj.dsc # ORB.system THEN Files.WriteString(R, obj(ORB.Module).orgname); Files.WriteInt(R, obj.val) END ;
+             obj := obj.next
+         END;
+         Files.Write(R, 0X);
+-        Files.WriteLInt(R, tdx*4);
++        Files.WriteInt(R, tdx*4);
+         i := 0;
+-        WHILE i < tdx DO Files.WriteLInt(R, data[i]); INC(i) END ; (*type descriptors*)
+-        Files.WriteLInt(R, varsize - tdx*4);    (*data*)
+-        Files.WriteLInt(R, strx);
++        WHILE i < tdx DO Files.WriteInt(R, data[i]); INC(i) END ; (*type descriptors*)
++        Files.WriteInt(R, varsize - tdx*4); (*data*)
++        Files.WriteInt(R, strx);
+         FOR i := 0 TO strx-1 DO Files.Write(R, str[i]) END ;    (*strings*)
+-        Files.WriteLInt(R, pc); (*code len*)
++        Files.WriteInt(R, pc);  (*code len*)
+         FOR i := 0 TO pc-1 DO
+-            Files.WriteLInt(R, armcode[i])
++            Files.WriteInt(R, armcode[i])
+         END; (*program*)
+         obj := ORB.topScope.next;
+         WHILE obj # NIL DO  (*commands*)
+             IF (obj.exno # 0) & (obj.class = ORB.Const) & (obj.type.form = ORB.Proc) &
+                     (obj.type.nofpar = 0) & (obj.type.base = ORB.noType) THEN
+-                Files.WriteString(R, obj.name); Files.WriteLInt(R, obj.val)
++                Files.WriteString(R, obj.name); Files.WriteInt(R, obj.val)
+             END;
+             obj := obj.next
+         END;
+         Files.Write(R, 0X);
+-        Files.WriteLInt(R, nofent); Files.WriteLInt(R, entry);
++        Files.WriteInt(R, nofent); Files.WriteInt(R, entry);
+         obj := ORB.topScope.next;
+         WHILE obj # NIL DO  (*entries*)
+             IF obj.exno # 0 THEN
+                 IF (obj.class = ORB.Const) & (obj.type.form = ORB.Proc) OR (obj.class = ORB.Var) THEN
+-                    Files.WriteLInt(R, obj.val)
++                    Files.WriteInt(R, obj.val)
+                 ELSIF obj.class = ORB.Typ THEN
+-                    IF obj.type.form = ORB.Record THEN Files.WriteLInt(R,   obj.type.len MOD 10000H)
++                    IF obj.type.form = ORB.Record THEN Files.WriteInt(R,    obj.type.len MOD 10000H)
+                     ELSIF (obj.type.form = ORB.Pointer) & ((obj.type.base.typobj = NIL) OR (obj.type.base.typobj.exno = 0)) THEN
+-                        Files.WriteLInt(R, obj.type.base.len MOD 10000H)
++                        Files.WriteInt(R, obj.type.base.len MOD 10000H)
+                     END
+                 END
+             END;
+@@ -2259,9 +2273,9 @@
+             IF obj.class = ORB.Var THEN FindPtrs(R, obj.type, obj.val) END ;
+             obj := obj.next
+         END;
+-        Files.WriteLInt(R, -1);
+-        Files.WriteLInt(R, fixorgP); Files.WriteLInt(R, fixorgD); Files.WriteLInt(R, fixorgT); Files.WriteLInt(R, entry);
+-        Files.Write(R, "O"); Files.Register(F)
++        Files.WriteInt(R, -1);
++        Files.WriteInt(R, fixorgP); Files.WriteInt(R, fixorgD); Files.WriteInt(R, fixorgT); Files.WriteInt(R, entry);
++        Files.Write(R, "M"); IF ORS.errcnt = 0 THEN Files.Register(F) END
+     END Close;
+
+ BEGIN
+--- a/O7ARMv6MP.Mod
++++ b/O7ARMv6MP.Mod
+@@ -3,7 +3,7 @@
+     (* Translated for BlackBox by Alexander Shiryaev,
+         2016.05.07, 2017.09.26, 2019.10.21 *)
+
+-    IMPORT ORS := O7S, ORB := O7B, ORG := O7ARMv6MG, Texts (*:= O7Texts*), Oberon (*:= O7Oberon*), Sys := System, RedirFiles;
++    IMPORT Files, Texts, Oberon, ORS := O7S, ORB := O7B, ORG := O7ARMv6MG;
+
+     (*Author: Niklaus Wirth, 2014.
+         Parser of Oberon-RISC compiler. Uses Scanner ORS to obtain symbols (tokens),
+@@ -11,11 +11,6 @@
+         ORG to produce binary code. ORP performs type checking and data allocation.
+         Parser is target-independent, except for part of the handling of allocations.*)
+
+-    TYPE
+-        LONGINT = Sys.Integer;
+-        INTEGER = Sys.Integer;
+-        BYTE = CHAR;
+-
+     TYPE PtrBase = POINTER TO PtrBaseDesc;
+         PtrBaseDesc = RECORD    (*list of names of pointer base types*)
+             name: ORS.Ident; type: ORB.Type; next: PtrBase
+@@ -463,6 +458,7 @@
+             ELSIF pno = 12 THEN CheckInt(x); CheckInt(y); CheckInt(z); ORG.Copy(x, y, z)
+             ELSIF pno = 13 THEN CheckConst(x); CheckInt(x); ORG.LDPSR(x)
+             ELSIF pno = 14 THEN CheckInt(x); ORG.LDREG(x, y)
++      ELSIF pno = 15 THEN CheckInt(x); ORG.LogByte(x)
+             END
+         ELSE ORS.Mark("wrong nof parameters")
+         END
+@@ -925,10 +921,12 @@
+     BEGIN Texts.WriteString(W, "  compiling "); ORS.Get(sym);
+         IF sym = ORS.module THEN
+             ORS.Get(sym);
+-            IF sym = ORS.times THEN version := 0; dc := 8; Texts.Write(W, "*"); ORS.Get(sym) ELSE dc := 0; version := 1 END;
++            dc := 0; version := 1;
++      IF sym = ORS.times THEN ORS.Mark("standalone firmware module is unsupported"); ORS.Get(sym) END;
+             ORB.Init; ORB.OpenScope;
+             IF sym = ORS.ident THEN
+                 ORS.CopyId(modid); ORS.Get(sym);
++        IF modid[27] # 0X THEN ORS.Mark("module name exceeds 27 characters") END;
+                 Texts.WriteString(W, modid); Texts.Append(Oberon.Log, W.buf)
+             ELSE ORS.Mark("identifier expected")
+             END;
+@@ -949,7 +947,8 @@
+             ELSE ORS.Mark("identifier missing")
+             END;
+             IF sym # ORS.period THEN ORS.Mark("period missing") END;
+-            IF (ORS.errcnt = 0) & (version # 0) THEN
++            IF ORS.errcnt = 0 THEN ORG.Finish END;
++      IF (ORS.errcnt = 0) & (version # 0) THEN
+                 ORB.Export(modid, newSF, key);
+                 IF newSF THEN Texts.WriteString(W, " new symbol file") END
+             END;
+@@ -972,48 +971,45 @@
+         END
+     END Option;
+
+-    PROCEDURE Compile*;
+-        VAR beg, end, time: LONGINT;
+-            T: Texts.Text;
+-            S: Texts.Scanner;
+-            fname: ARRAY 256 OF CHAR;
+-            found: BOOLEAN;
+-    BEGIN Texts.OpenScanner(S, Oberon.Par.text, Oberon.Par.pos);
+-        Texts.Scan(S);
+-        IF S.class = Texts.Char THEN
+-(*
+-            IF S.c = "@" THEN
+-                Option(S); Oberon.GetSelection(T, beg, end, time);
+-                IF time >= 0 THEN ORS.Init(T, beg); Module END
+-            ELSIF S.c = "^" THEN
+-                Option(S); Oberon.GetSelection(T, beg, end, time);
+-                IF time >= 0 THEN
+-                    Texts.OpenScanner(S, T, beg); Texts.Scan(S);
+-                    IF S.class = Texts.Name THEN
+-                        Texts.WriteString(W, S.s); NEW(T); Texts.Open(T, S.s);
+-                        IF T.len > 0 THEN ORS.Init(T, 0); Module END
+-                    END
+-                END
+-            END
+-*)
++  PROCEDURE CompileFile*(name: ARRAY OF CHAR; newSymbols: BOOLEAN): BOOLEAN;
++    VAR T: Texts.Text; F: Files.File; ok: BOOLEAN;
++  BEGIN
++    ok := FALSE; F := Files.Old(name);
++    IF F # NIL THEN
++      NEW(T); Texts.Open(T, name);
++      newSF := newSymbols; ORS.Init(T, 0); Module;
++      ok := ORS.errcnt = 0
++    ELSE
++      Texts.WriteString(W, name); Texts.WriteString(W, " not found");
++      Texts.WriteLn(W); Texts.Append(Oberon.Log, W.buf)
++    END;
++    RETURN ok
++  END CompileFile;
++
++  PROCEDURE Compile*;
++    VAR S, selection: Texts.Scanner; name: ORS.Ident; ok: BOOLEAN;
++        text: Texts.Text; beg, end, time: INTEGER; selector: CHAR;
++  BEGIN
++    Texts.OpenScanner(S, Oberon.Par.text, Oberon.Par.pos); Texts.Scan(S);
++    IF (S.class = Texts.Char) & ((S.c = "^") OR (S.c = "@")) THEN
++      selector := S.c; Option(S); Oberon.GetSelection(text, beg, end, time);
++      IF time >= 0 THEN
++        IF selector = "@" THEN ORS.Init(text, beg); Module
+         ELSE
+-            WHILE S.class = Texts.Name DO
+-                COPY(S.s, fname); found := RedirFiles.FindOld(fname);
+-                NEW(T); Texts.Open(T, fname);
+-                IF T.len > 0 THEN Option(S); ORS.Init(T, 0); Module
+-                ELSE Texts.WriteString(W, S.s); Texts.WriteString(W, " not found");
+-                    Texts.WriteLn(W); Texts.Append(Oberon.Log, W.buf)
+-                END;
+-                IF (T.len # 0) & (ORS.errcnt = 0) THEN Texts.Scan(S) ELSE S.class := 0 END
+-            END
+-        END;
+-        (*Oberon.Collect(0)*)
+-    END Compile;
+-
+-BEGIN Texts.OpenWriter(W); Texts.WriteString(W, "Oberon -> ARMv6-M Compiler  21.6.2023");
+-    Texts.WriteLn(W); Texts.Append(Oberon.Log, W.buf);
+-    NEW(dummy); dummy.class := ORB.Var; dummy.type := ORB.intType;
+-    expression := expression0; Type := Type0; FormalType := FormalType0;
+-    RedirFiles.Init("~/.o7.red");
+-    Oberon.Run
++          Texts.OpenScanner(selection, text, beg); Texts.Scan(selection);
++          IF selection.class = Texts.Name THEN ok := CompileFile(selection.s, newSF) END
++        END
++      END
++    ELSE
++      WHILE (S.class = Texts.Name) & (S.line = 0) DO
++        name := S.s; Option(S); ok := CompileFile(name, newSF);
++        IF ok THEN Texts.Scan(S) ELSE S.class := 0 END
++      END
++    END
++  END Compile;
++
++BEGIN
++  Texts.OpenWriter(W);
++  NEW(dummy); dummy.class := ORB.Var; dummy.type := ORB.intType;
++  expression := expression0; Type := Type0; FormalType := FormalType0
+ END O7ARMv6MP.

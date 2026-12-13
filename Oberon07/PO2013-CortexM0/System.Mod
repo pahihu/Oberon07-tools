@@ -1,5 +1,5 @@
 MODULE System; (*JG 3.10.90 / NW 12.10.93 / NW 20.6.2016*)
-  IMPORT SYSTEM, ModuleInfo, Kernel, FileDir, Files, Modules,
+  IMPORT SYSTEM, ModuleInfo, Kernel, FileDir, Files, Modules, Native,
     Input, Display, Viewers, Fonts, Texts, Oberon, MenuViewers, TextFrames;
 
   CONST
@@ -278,11 +278,41 @@ MODULE System; (*JG 3.10.90 / NW 12.10.93 / NW 20.6.2016*)
     Texts.WriteString(W, "  Tasks"); Texts.WriteInt(W, Oberon.NofTasks, 4); EndLine
   END Watch;
 
+  PROCEDURE Load*;
+    VAR S: Texts.Scanner; res: INTEGER;
+  BEGIN
+    GetArg(S);
+    IF S.class = Texts.Name THEN
+      res := Native.Run(S.s, "");
+      Texts.WriteString(W, S.s);
+      IF res = 0 THEN Texts.WriteString(W, " loaded")
+      ELSE Texts.WriteString(W, " load error "); Texts.WriteInt(W, res, 0)
+      END;
+      EndLine
+    END
+  END Load;
+
+  PROCEDURE Free*;
+    VAR S: Texts.Scanner; res: INTEGER;
+  BEGIN
+    GetArg(S);
+    WHILE (S.class = Texts.Name) & (S.line = 0) DO
+      res := Native.Free(S.s);
+      Texts.WriteString(W, S.s);
+      IF res = 0 THEN Texts.WriteString(W, " unloaded")
+      ELSIF res = Native.inUse THEN Texts.WriteString(W, " still imported")
+      ELSE Texts.WriteString(W, " native module not loaded")
+      END;
+      EndLine; Texts.Scan(S)
+    END;
+    Oberon.Collect(0)
+  END Free;
+
   PROCEDURE ShowModules*;
     VAR T: Texts.Text;
       V: Viewers.Viewer;
       M: Modules.Module;
-      X, Y: INTEGER;
+      X, Y, i: INTEGER; name: ModuleInfo.ModuleName;
   BEGIN T := TextFrames.Text("");
     Oberon.AllocateSystemViewer(Oberon.Par.vwr.X, X, Y);
     V := MenuViewers.New(TextFrames.NewMenu("System.ShowModules", StandardMenu),
@@ -291,29 +321,44 @@ MODULE System; (*JG 3.10.90 / NW 12.10.93 / NW 20.6.2016*)
     WHILE M # NIL DO
       Texts.WriteString(W, M.name); Texts.WriteLn(W); M := M.next
     END;
+    FOR i := 0 TO Native.Slots - 1 DO
+      IF Native.ModuleName(i, name) THEN
+        Texts.WriteString(W, name); Texts.WriteString(W, " (.rm0)"); Texts.WriteLn(W)
+      END
+    END;
     Texts.Append(T, W.buf)
   END ShowModules;
 
   PROCEDURE ShowCommands*;
     VAR M: Modules.Module;
-      i: INTEGER; name: ModuleInfo.ModuleName; command: Modules.Command;
+      i, status: INTEGER; name: ModuleInfo.ModuleName; command: Modules.Command;
       T: Texts.Text;
       S: Texts.Scanner;
       V: Viewers.Viewer;
       X, Y: INTEGER;
+
+    PROCEDURE Append(module, commandName: ARRAY OF CHAR);
+    BEGIN
+      Texts.WriteString(W, module); Texts.Write(W, ".");
+      Texts.WriteString(W, commandName); Texts.WriteLn(W)
+    END Append;
+
   BEGIN GetArg(S);
     IF S.class = Texts.Name THEN
-      Modules.Load(S.s, M);
-      IF M # NIL THEN
+      Modules.Load(S.s, M); status := 0;
+      IF M = NIL THEN status := Native.Run(S.s, "") END;
+      IF status = 0 THEN
         Oberon.AllocateSystemViewer(Oberon.Par.vwr.X, X, Y); T := TextFrames.Text("");
         V := MenuViewers.New(TextFrames.NewMenu("System.Commands", StandardMenu),
             TextFrames.NewText(T, 0), TextFrames.menuH, X, Y);
-        FOR i := M.cmd TO M.ent - 1 DO
-          command := Modules.CommandAt(i, name);
-          IF command # NIL THEN
-            Texts.WriteString(W, M.name); Texts.Write(W, ".");
-            Texts.WriteString(W, name); Texts.WriteLn(W)
+        IF M # NIL THEN
+          FOR i := M.cmd TO M.ent - 1 DO
+            command := Modules.CommandAt(i, name);
+            IF command # NIL THEN Append(S.s, name) END
           END
+        ELSE
+          i := 0;
+          WHILE Native.CommandName(S.s, i, name) DO Append(S.s, name); INC(i) END
         END;
         Texts.Append(T, W.buf)
       END
@@ -339,6 +384,8 @@ MODULE System; (*JG 3.10.90 / NW 12.10.93 / NW 20.6.2016*)
       Texts.WriteString(W, "System.ShowModules  System.ShowCommands Edit"); Texts.WriteLn(W);
       Texts.WriteString(W, "System.Watch  System.Collect"); Texts.WriteLn(W);
       Texts.WriteString(W, "Hello.Greet  Draw.Open  Stars.Open"); Texts.WriteLn(W);
+      Texts.WriteString(W, "O7ARMv6MP.Compile ^"); Texts.WriteLn(W);
+      Texts.WriteString(W, "System.Load ^  System.Free ^"); Texts.WriteLn(W);
       Texts.Append(T, W.buf)
     END;
     RETURN T

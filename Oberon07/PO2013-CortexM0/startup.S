@@ -5,7 +5,11 @@
 .section .vectors, "a", %progbits
 .word __ocg_stack_top
 .word _start
-.rept 14
+.rept 9
+.word fault
+.endr
+.word native_svc
+.rept 4
 .word fault
 .endr
 
@@ -49,3 +53,53 @@ po_collect:
     mov r10, r6
     mov r11, r7
     pop {r4-r7, pc}
+
+
+/* Enter a native Oberon module with its module table in r6. Preserve
+   AAPCS registers across the native ABI before returning to the desktop. */
+.global po_native_entry
+.thumb_func
+po_native_entry:
+    push {r3-r7, lr}
+    mov r4, r8
+    mov r5, r9
+    mov r6, r10
+    mov r7, r11
+    push {r4-r7}
+    mov r6, r1
+    blx r0
+    pop {r4-r7}
+    mov r8, r4
+    mov r9, r5
+    mov r10, r6
+    mov r11, r7
+    pop {r3-r7, pc}
+
+/* Forward the hardware exception frame. Generated Oberon procedures may
+   leave SP four-byte aligned, so align the temporary C stack separately. */
+.thumb_func
+native_svc:
+    mov r0, sp
+    push {r4-r7, lr}
+    mov r4, sp
+    mov r1, r4
+    mov r2, r4
+    lsrs r2, r2, #3
+    lsls r2, r2, #3
+    mov sp, r2
+    bl po_native_svc
+    mov sp, r4
+    pop {r4-r7}
+    pop {r0}
+    mov lr, r0
+    bx lr
+
+/* Executed in Thread mode after an SVC failure has returned. */
+.global po_native_resume
+.thumb_func
+po_native_resume:
+    mov r0, sp
+    lsrs r0, r0, #3
+    lsls r0, r0, #3
+    mov sp, r0
+    bl po_native_abort

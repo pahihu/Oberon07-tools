@@ -1,5 +1,5 @@
 MODULE Modules;  (*Statically linked Cortex-M0 catalog*)
-  IMPORT Files, ModuleInfo;
+  IMPORT ModuleInfo;
   TYPE Module* = ModuleInfo.Module;
     Command* = ModuleInfo.Command;
   VAR root*: Module;
@@ -33,5 +33,5 @@ MODULE Modules;  (*Statically linked Cortex-M0 catalog*)
   END ThisCommand;
 
 BEGIN
-  root := ModuleInfo.StaticRoot(); Files.Init
+  root := ModuleInfo.StaticRoot()
 END Modules.

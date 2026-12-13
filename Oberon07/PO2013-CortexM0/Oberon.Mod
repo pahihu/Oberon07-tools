@@ -1,5 +1,5 @@
 MODULE Oberon; (*JG 6.9.90 / 23.9.93 / 13.8.94 / NW 14.4.2013 / 22.12.2015*)
-  IMPORT Kernel, Files, Modules, Input, Display, Viewers, Fonts, Texts;
+  IMPORT Kernel, Files, Modules, Native, Input, Display, Viewers, Fonts, Texts;
 
   CONST (*message ids*)
     consume* = 0; track* = 1; defocus* = 0; neutralize* = 1; mark* = 2;
@@ -276,23 +276,31 @@ MODULE Oberon; (*JG 6.9.90 / 23.9.93 / 13.8.94 / NW 14.4.2013 / 22.12.2015*)
   BEGIN Par.vwr := Viewers.This(F.X, F.Y); Par.frame := F; Par.text := T; Par.pos := pos
   END SetPar;
 
+
   PROCEDURE Call* (name: ARRAY OF CHAR; VAR res: INTEGER);
     VAR mod: Modules.Module; P: Modules.Command;
-      i, j: INTEGER; ch: CHAR;
+      i, j: INTEGER;
       Mname, Cname: ARRAY 32 OF CHAR;
-  BEGIN i := 0; ch := name[0];
-    WHILE (ch # ".") & (ch # 0X) DO Mname[i] := ch; INC(i); ch := name[i] END ;
-    IF ch = "." THEN
-      Mname[i] := 0X; INC(i);
-      Modules.Load(Mname, mod); res := Modules.res;
-      IF Modules.res = 0 THEN
-        j := 0; ch := name[i]; INC(i);
-        WHILE ch # 0X DO Cname[j] := ch; INC(j); ch := name[i]; INC(i) END ;
+  BEGIN
+    i := 0;
+    WHILE (i < LEN(name)) & (i < LEN(Mname)-1) &
+          (name[i] # ".") & (name[i] # 0X) DO Mname[i] := name[i]; INC(i) END;
+    res := Native.command;
+    IF (i > 0) & (i < LEN(name)-1) & (name[i] = ".") THEN
+      Mname[i] := 0X; INC(i); j := 0;
+      WHILE (i < LEN(name)) & (j < LEN(Cname)-1) & (name[i] # 0X) DO
+        Cname[j] := name[i]; INC(j); INC(i)
+      END;
+      IF (j > 0) & (i < LEN(name)) & (name[i] = 0X) THEN
         Cname[j] := 0X;
-        P := Modules.ThisCommand(mod, Cname); res := Modules.res;
-        IF Modules.res = 0 THEN P END
+        Modules.Load(Mname, mod);
+        IF mod # NIL THEN
+          P := Modules.ThisCommand(mod, Cname); res := Modules.res;
+          IF P # NIL THEN P END
+        ELSE
+          res := Native.Run(Mname, Cname)
+        END
       END
-    ELSE res := 5
     END
   END Call;
 

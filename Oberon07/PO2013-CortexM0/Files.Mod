@@ -481,7 +481,7 @@ MODULE Files;  (*NW 11.1.86 / 22.9.93 / 25.5.95 / 25.12.95 / 15.8.2013*)
 
   (*---------------------------System use---------------------------*)
 
-  PROCEDURE Init*;
+  PROCEDURE Init;
   BEGIN root := -1; Kernel.Init; FileDir.Init
   END Init;
 
@@ -502,4 +502,5 @@ MODULE Files;  (*NW 11.1.86 / 22.9.93 / 25.5.95 / 25.12.95 / 15.8.2013*)
     IF prev = NIL THEN root := -1 ELSE prev.next := -1 END
   END RestoreList;
 
+BEGIN Init
 END Files.
