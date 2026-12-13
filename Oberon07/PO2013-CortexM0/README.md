@@ -78,9 +78,31 @@ cd build/objects
 printf '%s\n' ../../Thumb.Mod ../../Input.Mod | ../cross/CrossCompile
 ```
 
-The desktop image still boots with the existing `.sm0` system modules.
-The native bootstrap objects are staged separately while the remaining
-desktop modules and the `Modules.bin` interface are ported to the native ABI.
+## Native boot image
+
+`make native-image` creates `build/NativeM0.img` and
+`build/native-image/IPL.bin`. It builds the native versions of `Kernel`,
+`FileDir`, `Files` and `Modules` with the host cross-compiler. `orl_m0.py`
+follows ORL's dependency-first linking model. It checks each import's symbol
+key, resolves native relocations, and emits the resident module table.
+GNU ld places the result alongside the machine startup, allocator and
+loader to form `Modules.bin`.
+
+The IPL reads `Modules.bin` from disk. Its prelinked `Modules` starts the
+loader through the native `Files`, `FileDir` and `Kernel` modules and runs
+`NativeBoot.Run` from `NativeBoot.rm0`. That command loads `Input.rm0`, checks
+the pointer interface and writes `OK` to the emulator's serial output.
+The image contains `.rm0` dynamic objects and the prelinked `Modules.bin`.
+The installer removes RISC5 and legacy Cortex-M0 objects from this image.
+
+```sh
+make run-native-image THUMBULATOR=/absolute/path/to/thumbulator
+```
+
+This image exercises the native boot chain. Its filesystem supports the
+reads needed by the loader. The full desktop and on-disk compiler still use
+the existing desktop image while their native modules and filesystem writes
+are being ported.
 
 ## Desktop and compiler
 
@@ -176,6 +198,9 @@ Run these targets with the patched Thumbulator on X11 or Xvfb.
 - `test-cross` loads host-built `.rm0` objects on Thumbulator, including the
   real `Thumb` and `Input` modules. It then rebuilds them on disk and compares
   every object and symbol file byte for byte.
+- `test-native-image` checks the four prelinked modules, loads a native object
+  that spans indirect disk sectors, exercises trap recovery in nested module
+  calls, and checks startup with `Input.rm0` or `Modules.bin` missing.
 
 ```sh
 make test-native test-boot THUMBULATOR=/absolute/path/to/thumbulator

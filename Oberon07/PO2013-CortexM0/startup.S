@@ -13,6 +13,18 @@ _core_start:
     ldr r0, =native_svc
     bx r0
     .ltorg
+#ifdef PO_NATIVE_BOOT
+    /* Modules.Run entry at 0x40000010. Do not disturb its arguments. */
+    .org 16
+    ldr r3, =native_run_bridge
+    bx r3
+    .ltorg
+    /* Files.Install entry at 0x40000018. */
+    .org 24
+    ldr r3, =native_file_io_bridge
+    bx r3
+    .ltorg
+#endif
 
 .text
 .thumb_func
@@ -95,6 +107,56 @@ po_native_entry:
     mov r10, r6
     mov r11, r7
     pop {r3-r7, pc}
+
+#ifdef PO_NATIVE_BOOT
+/* The native ABI passes the fourth word in r7 and leaves r6 as the
+   module table. Align SP for the C loader and preserve the caller's SP. */
+.thumb_func
+native_run_bridge:
+    push {r4, lr}
+    mov r4, sp
+    mov r3, r4
+    lsrs r3, r3, #3
+    lsls r3, r3, #3
+    mov sp, r3
+    mov r3, r7
+    bl po_native_run
+    mov sp, r4
+    pop {r4, pc}
+
+.thumb_func
+native_file_io_bridge:
+    push {r4, lr}
+    mov r4, sp
+    mov r3, r4
+    lsrs r3, r3, #3
+    lsls r3, r3, #3
+    mov sp, r3
+    bl po_native_file_io
+    mov sp, r4
+    pop {r4, pc}
+
+.global po_native_io_call
+.thumb_func
+po_native_io_call:
+    push {r3-r7, lr}
+    mov r4, r8
+    mov r5, r9
+    mov r6, r10
+    mov r7, r11
+    push {r4-r7}
+    mov r12, r0
+    mov r0, r1
+    mov r1, r2
+    mov r2, r3
+    blx r12
+    pop {r4-r7}
+    mov r8, r4
+    mov r9, r5
+    mov r10, r6
+    mov r11, r7
+    pop {r3-r7, pc}
+#endif
 
 /* Forward the hardware exception frame. Generated Oberon procedures may
    leave SP four-byte aligned, so align the temporary C stack separately. */

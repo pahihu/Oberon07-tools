@@ -1,8 +1,8 @@
 """Install Modules.bin and desktop objects in a compact Project Oberon volume."""
 
+import argparse
 import shutil
 import struct
-import sys
 import tempfile
 from pathlib import Path
 
@@ -132,6 +132,11 @@ class Volume:
             self.write(block, data[i * SECTOR:(i + 1) * SECTOR])
         self.entries[name] = blocks[0]
 
+    def remove(self, name):
+        header = self.entries.pop(name)
+        self.used.difference_update(s for s in self.file_sectors(header) if s >= 64)
+        self.hint = 64
+
     def write_tree(self):
         tree = Node()
         for row in sorted(self.entries.items()):
@@ -152,7 +157,7 @@ class Volume:
             self.write_node(child, sector)
 
 
-def install(source, destination, files):
+def install(source, destination, files, native_only=False):
     with tempfile.TemporaryDirectory(dir=destination.parent) as temp:
         volume = Path(temp) / "volume.img"
         if destination.exists():
@@ -161,6 +166,12 @@ def install(source, destination, files):
             create_disk(source, volume)
         with volume.open("r+b") as disk:
             fs = Volume(disk)
+            if native_only:
+                # The base image comes from RISC5. Keep source, fonts and
+                # documents, and remove modules for the other object formats.
+                for name in list(fs.entries):
+                    if name.lower().endswith((b".rsc", b".sm0", b".smb")):
+                        fs.remove(name)
             for path in files:
                 fs.put(path)
             fs.write_tree()
@@ -168,5 +179,10 @@ def install(source, destination, files):
 
 
 if __name__ == "__main__":
-    source, destination, *files = map(Path, sys.argv[1:])
-    install(source, destination, files)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-only", action="store_true")
+    parser.add_argument("source", type=Path)
+    parser.add_argument("destination", type=Path)
+    parser.add_argument("files", nargs="+", type=Path)
+    args = parser.parse_args()
+    install(args.source, args.destination, args.files, args.native_only)

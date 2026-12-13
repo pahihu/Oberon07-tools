@@ -20,7 +20,8 @@ RUNTIME = $(abspath board.h)
 LDSCRIPT = $(abspath thumbulator.ld)
 RUNTIME_HEADERS = $(OCG_RUNTIME_DIR)/ocg_runtime.h $(OCG_RUNTIME_DIR)/ocg_cortex.h
 
-.PHONY: all firmware image run cross-compiler bootstrap-native test-native test-boot test-cross clean
+.PHONY: all firmware image run cross-compiler bootstrap-native native-image run-native-image \
+        test-native-image test-native test-boot test-cross clean
 all: firmware image
 firmware: build/disk.stamp
 image: build/PO2013M0.img
@@ -53,6 +54,37 @@ build/bootstrap/native.stamp: build/cross/CrossCompile $(BOOTSTRAP_MODULES) Make
 	cd "$(@D)" && printf '%s\n' $(foreach source,$(BOOTSTRAP_MODULES),"$(CURDIR)/$(source)") | \
 	    $(CROSS_HOST_RUN) "$(abspath build/cross/CrossCompile)"
 	touch "$@"
+
+NATIVE_IMAGE_SOURCES = native/Kernel.Mod native/FileDir.Mod native/Files.Mod \
+                       native/Modules.Mod Input.Mod native/NativeBoot.Mod
+
+build/native-image/native.stamp: build/cross/CrossCompile $(NATIVE_IMAGE_SOURCES) Makefile
+	mkdir -p "$(@D)"
+	cd "$(@D)" && printf '%s\n' $(foreach source,$(NATIVE_IMAGE_SOURCES),"$(CURDIR)/$(source)") | \
+	    $(CROSS_HOST_RUN) "$(abspath build/cross/CrossCompile)"
+	touch "$@"
+
+build/native-image/po_linked.S: build/native-image/native.stamp orl_m0.py
+	$(PYTHON) -B orl_m0.py "$(@D)" "$@" Modules
+
+build/native-image/core.stamp: build/native-image/po_linked.S $(SUPPORT) \
+        native_boot.c native_image.h ipl.c ipl.S disk_port.h ipl.ld modules.ld native-build.mk
+	$(MAKE) -C "$(@D)" -f "$(CURDIR)/native-build.mk" \
+	    PORT="$(CURDIR)" CROSS_COMPILE="$(CROSS_COMPILE)" CPPFLAGS="$(CPPFLAGS)" CFLAGS="$(CFLAGS)"
+	touch "$@"
+
+native-image: build/NativeM0.img
+
+build/NativeM0.img: build/native-image/core.stamp install_disk.py mkdisk.py
+	$(PYTHON) -B install_disk.py --native-only "$(BASE_IMAGE)" "$@" \
+	    build/native-image/Modules.bin build/native-image/Input.rm0 build/native-image/NativeBoot.rm0
+
+run-native-image: native-image
+	"$(THUMBULATOR)" -g 1024x768 -h build/NativeM0.img build/native-image/IPL.bin
+
+test-native-image: native-image
+	$(PYTHON) -B tests/native-image.py "$(THUMBULATOR)" build/native-image/IPL.bin "$(BASE_IMAGE)" \
+	    $(CROSS_HOST_RUN) "$(abspath build/cross/CrossCompile)"
 
 # Separate translation directories keep the two ORPC command catalogs and
 # generated symbols independent, including during parallel builds.
@@ -98,4 +130,4 @@ test-boot: all
 
 clean:
 	@test ! -d build || find build -maxdepth 1 -type f ! -name '*.img' -delete
-	$(RM) -r build/native-test build/disk-objects build/cross build/bootstrap
+	$(RM) -r build/native-test build/disk-objects build/cross build/bootstrap build/native-image

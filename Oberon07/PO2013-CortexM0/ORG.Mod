@@ -50,6 +50,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
     maxCode = 8000; maxStrx = 2400; maxTD = 160; C24 = 1000000H;
     rm0Version = 2;
     staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3;
+    branchWords = 3;
     Reg = 10; RegI = 11; Cond = 12; (*internal item modes*)
 
   (*frequently used opcodes*) U = 2000H; V = 1000H;
@@ -702,8 +703,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
             r := RH;
             IF (a < MT) & (r <= a) THEN r := a + 1 END;
             ASSERT(r < MT, 101);
-            Put00(0, Mov, r, 0, b);
-            ARMv6M.EmitLDRBIm(armcode, pc, ER(a), ER(r), off)
+            MovIm(0, r, off);
+            ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
+            ARMv6M.EmitLDRBIm(armcode, pc, ER(a), ER(r), 0)
           END
         END;
         IF S = 1 THEN UpdateFlags(a) END
@@ -736,8 +738,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
             r := RH;
             IF (a < MT) & (r <= a) THEN r := a + 1 END;
             ASSERT(r < MT, 103);
-            Put00(0, Mov, r, 0, b);
-            ARMv6M.EmitSTRBIm(armcode, pc, ER(a), ER(r), off)
+            MovIm(0, r, off);
+            ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
+            ARMv6M.EmitSTRBIm(armcode, pc, ER(a), ER(r), 0)
           END
         END
       ELSE ORS.Mark("unsupported Thumb instruction or operand") (* invalid operation *)
@@ -946,8 +949,10 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
   (* Branch placeholders are fixed after code generation. *)
     PROCEDURE Put3orig (op, cond, off: LONGINT);
-    BEGIN (*emit branch instruction*)
-      armcode[pc] := ((op+12) * 10H + cond) * 1000000H + (off MOD 1000000H); INC(pc)
+    BEGIN (*Reserve space for a conditional skip and a long branch.*)
+      armcode[pc] := ((op+12) * 10H + cond) * C24 + (off MOD C24); INC(pc);
+      ARMv6M.EmitNOP(armcode, pc); ARMv6M.EmitNOP(armcode, pc);
+      INCL(RM, LNK)
     END Put3orig;
 
   (* Two object words hold a link and the full relocation target. The
@@ -1285,7 +1290,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE And1*(VAR x: Item);  (* x := x & *)
   BEGIN
     IF x.mode # Cond THEN loadCond(x) END ;
-    Put3orig(BC, negated(x.r), x.a); x.a := pc-1; FixLink(x.b); x.b := 0
+    Put3orig(BC, negated(x.r), x.a); x.a := pc-branchWords; FixLink(x.b); x.b := 0
   END And1;
 
   PROCEDURE And2*(VAR x, y: Item);
@@ -1297,7 +1302,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE Or1*(VAR x: Item);   (* x := x OR *)
   BEGIN
     IF x.mode # Cond THEN loadCond(x) END ;
-    Put3orig(BC, x.r, x.b); x.b := pc-1; FixLink(x.a); x.a := 0
+    Put3orig(BC, x.r, x.b); x.b := pc-branchWords; FixLink(x.a); x.a := 0
   END Or1;
 
   PROCEDURE Or2*(VAR x, y: Item);
@@ -1763,13 +1768,13 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
   END Here;
 
   PROCEDURE FJump*(VAR L: LONGINT);
-  BEGIN Put3orig(BC, 7, L); L := pc-1
+  BEGIN Put3orig(BC, 7, L); L := pc-branchWords
   END FJump;
 
   PROCEDURE CFJump*(VAR x: Item);
   BEGIN
     IF x.mode # Cond THEN loadCond(x) END ;
-    Put3orig(BC, negated(x.r), x.a); FixLink(x.b); x.a := pc-1
+    Put3orig(BC, negated(x.r), x.a); FixLink(x.b); x.a := pc-branchWords
   END CFJump;
 
   PROCEDURE BJump*(L: LONGINT);
@@ -1867,9 +1872,14 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
           cond := code[i] DIV 1000000H MOD 10H;
           off := (code[i] MOD 1000000H * 100H) DIV 100H;
           pc0 := pc; pc := i;
-          Put3(BC, cond, off);
-          IF ORS.errcnt = 0 THEN
-            ASSERT(pc - i = 1, 100)
+          IF (cond = 15) OR (cond # 7) & (off >= -127) & (off <= 128) OR
+              (cond = 7) & (off >= -1023) & (off <= 1024) THEN
+            Put3(BC, cond, off)
+          ELSIF cond = 7 THEN
+            ARMv6M.EmitBL(armcode, pc, off-1)
+          ELSE
+            ARMv6M.EmitBC(armcode, pc, CondRISCToARM(negated(cond)), 1);
+            ARMv6M.EmitBL(armcode, pc, off-2)
           END;
           pc := pc0
         END
@@ -1941,7 +1951,7 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
   BEGIN
     IF x.mode # Cond THEN loadCond(x) END ;
     IF x.a = 0 THEN cond := negated(x.r)
-    ELSE Put3orig(BC, x.r, x.b); FixLink(x.a); x.b := pc-1; cond := 7
+    ELSE Put3orig(BC, x.r, x.b); FixLink(x.a); x.b := pc-branchWords; cond := 7
     END;
     Trap(cond, 7); FixLink(x.b)
   END Assert;
