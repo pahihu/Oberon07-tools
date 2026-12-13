@@ -1,7 +1,6 @@
 """Run the on-disk compiler regression with a fresh Project Oberon volume."""
 
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -33,14 +32,7 @@ def check_cross(volume, work, objects):
     with volume.open("rb") as image:
         disk = Volume(image)
         for name in objects:
-            header = disk.read(disk.entries[name.encode("ascii")])
-            last, end = struct.unpack_from("<II", header, 36)
-            assert last < 64, f"{name} exceeds the test's direct sector list"
-            body = header
-            for i in range(1, last + 1):
-                address, = struct.unpack_from("<I", header, 96 + 4*i)
-                body += disk.read(address)
-            assert body[352:last*1024 + end] == (work / name).read_bytes(), name
+            assert disk.read_file(name.encode("ascii")) == (work / name).read_bytes(), name
     print("Cross compiler and on-disk compiler emitted identical .rm0 and .m0s files")
 
 

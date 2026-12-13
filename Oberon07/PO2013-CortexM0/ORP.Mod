@@ -221,14 +221,17 @@ MODULE ORP; (*N. Wirth 1.7.97 / 8.3.2020  Oberon compiler for RISC in Oberon-07*
   END Parameter;
 
   PROCEDURE ParamList(VAR x: ORG.Item);
-    VAR n: INTEGER; par: ORB.Object;
-  BEGIN par := x.type.dsc; n := 0;
+    VAR n, offset: INTEGER; par: ORB.Object; stack: BOOLEAN;
+  BEGIN par := x.type.dsc; n := 0; offset := 0;
+    stack := ORG.ReserveArgs(x.type);
     IF sym # ORS.rparen THEN
       Parameter(par); n := 1;
+      IF stack THEN ORG.SaveArg(offset) END;
       WHILE sym <= ORS.comma DO
         Check(ORS.comma, "comma?");
         IF par # NIL THEN par := par.next END ;
-        INC(n); Parameter(par)
+        INC(n); Parameter(par);
+        IF stack THEN ORG.SaveArg(offset) END
       END ;
       Check(ORS.rparen, ") missing")
     ELSE ORS.Get(sym);

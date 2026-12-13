@@ -111,7 +111,7 @@ def read_object(directory, name):
                  commands, entries, code_fix, type_fix, body)
     if r.take(1) != b"M" or r.pos != len(r.data) or not entries or entries[0] != body:
         raise ValueError("invalid module trailer")
-    if len(imports) > 15 or len(commands) > 64 or not code or len(code) > 8000:
+    if len(imports) > 15 or len(commands) > 64 or not code or len(code) > 30000:
         raise ValueError("object exceeds loader limits")
     if (variables | len(strings)) % 4 or mod.data_size > 256 * 1024:
         raise ValueError("invalid static data size")

@@ -7,7 +7,7 @@ Thumb code. It boots from a compact Project Oberon disk image.
    directory, copies it to SRAM, and transfers control.
 2. `Modules.bin` is the prelinked inner core. It contains `Kernel`, `Modules`,
    `FileDir`, `Files`, and the runtime and ABI support they need.
-3. The core relocates and initializes `System.sm0` and its dependencies from
+3. The core relocates and initializes `System.rm0` and its dependencies from
    disk, then starts `Oberon.Loop`. Applications and the compiler are loaded
    when a command or import first references them.
 
@@ -36,12 +36,12 @@ disk controller handle keyboard and storage. The patch also exposes the host
 monotonic millisecond clock for Oberon's task loop.
 
 The launcher boots with a 1024 × 768 window, mounting the writable file
-`build/PO2013M0.img` in disk slot 0. The boot image contains both
+`build/NativeM0.img` in disk slot 0. The boot image contains both
 `Modules.bin` and the desktop objects. The equivalent direct command, from
 this directory, is:
 
 ```sh
-thumbulator -g 1024x768 -h build/PO2013M0.img build/IPL.bin
+thumbulator -g 1024x768 -h build/NativeM0.img build/native-image/IPL.bin
 ```
 
 On first build, the installer extracts the Oberon volume from the repository's
@@ -89,27 +89,20 @@ GNU ld places the result alongside the machine startup, allocator and
 loader to form `Modules.bin`.
 
 The IPL reads `Modules.bin` from disk. Its prelinked `Modules` starts the
-loader through the native `Files`, `FileDir` and `Kernel` modules and runs
-`NativeBoot.Run` from `NativeBoot.rm0`. That command loads `Input.rm0`, checks
-the pointer interface and writes `OK` to the emulator's serial output.
-The image contains `.rm0` dynamic objects and the prelinked `Modules.bin`.
-The installer removes RISC5 and legacy Cortex-M0 objects from this image.
+loader through the native `Files`, `FileDir` and `Kernel`, then loads
+`System.rm0` and its desktop imports. The image includes writable storage,
+the standard desktop and drawing modules, and the on-disk compiler.
+It ships their sources and `.m0s` symbol files for recompilation.
 
-```sh
-make run-native-image THUMBULATOR=/absolute/path/to/thumbulator
-```
-
-This image exercises the native boot chain. Its filesystem supports the
-reads needed by the loader. The full desktop and on-disk compiler still use
-the existing desktop image while their native modules and filesystem writes
-are being ported.
+The default `make` and `make run` targets build and launch this image.
+`make run-legacy` launches the separate ORPC-based desktop.
 
 ## Desktop and compiler
 
 Use the middle button to run a command in the initial `CortexM.Tool` viewer,
 the left button to place a caret, and the right button to drag a selection.
 
-The compiler runs from `ORP.sm0` and reads and writes through Project Oberon
+The compiler runs from `ORP.rm0` and reads and writes through Project Oberon
 `Files`. This target uses the Project Oberon `ORS`, `ORB`, and `ORP` front end
 with its Cortex-M0 `ORG` and Thumb emitter in this directory.
 Compiling source inside the desktop requires only these disk modules.
@@ -155,18 +148,15 @@ GuestHello.Greet
 
 ## Object formats and scope
 
-The desktop modules, including `Texts`, `Display`, and `Oberon`, use
-ORPC's AAPCS-based C ABI. They are packaged as relocatable `.sm0` files
-and stay resident once loaded. The distribution build assigns symbol slots
-and a build key, so these objects and `Modules.bin` must come from the same
-build. The loader resolves ARM absolute data and Thumb call relocations.
+The native desktop and on-disk compiler share the `.rm0` calling convention
+and record layout. Objects use the `POM0` signature and individual symbol
+keys. `ORP.Compile Thumb.Mod ORS.Mod ORB.Mod ORG.Mod ORP.Mod` rebuilds the
+compiler from its on-disk sources. The new compiler is used after a reboot
+or after unloading the resident compiler modules in reverse import order.
 
-The on-disk compiler emits `.rm0` objects with the `POM0` signature and
-individual symbol keys. They can import other `.rm0` modules and `SYSTEM`.
-Calling desktop `.sm0` procedures from a guest `.rm0` module would require
-an ABI bridge. The RISC5 compiler and `.rsc` objects are available through the
-RISC5 target. The original `System.Tool` on disk still contains commands
-specific to that target.
+The four startup modules are linked into `Modules.bin` during the host
+build. Its symbol files are installed so that the on-disk compiler can
+compile modules that import the prelinked core.
 
 The loader supports 55 resident native modules. Each module can import up to
 15 other modules, plus `SYSTEM`. `CASE` supports type dispatch.
@@ -187,7 +177,7 @@ desktop.
 Run these targets with the patched Thumbulator on X11 or Xvfb.
 
 - `test-boot` uses `xdotool` on a dedicated display to drive the editor, compile
-  on disk, and run the saved object after a restart with `ORP.sm0` removed.
+  on disk, and run the saved object after a restart with `ORP.rm0` removed.
   It also checks that the IPL reports a missing `Modules.bin`.
 - `test-native` exercises procedure calls and procedure values, data and type
   imports, allocation across garbage collection, REAL arithmetic, import-key
@@ -198,10 +188,12 @@ Run these targets with the patched Thumbulator on X11 or Xvfb.
 - `test-cross` loads host-built `.rm0` objects on Thumbulator, including the
   real `Thumb` and `Input` modules. It then rebuilds them on disk and compares
   every object and symbol file byte for byte.
-- `test-native-image` checks the four prelinked modules, loads a native object
-  that spans indirect disk sectors, exercises trap recovery in nested module
-  calls, and checks startup with `Input.rm0` or `Modules.bin` missing.
+- `test-native-image` checks the prelinked core, reads and writes through
+  indirect disk sectors, exercises nested trap recovery, and rebuilds all
+  five compiler modules on disk. It compares every rebuilt object and symbol
+  file byte for byte with the host build and reboots into the rebuilt compiler.
+- `test-legacy-boot` runs the disk boot regression against the legacy image.
 
 ```sh
-make test-native test-boot THUMBULATOR=/absolute/path/to/thumbulator
+make test-native-image test-cross THUMBULATOR=/absolute/path/to/thumbulator
 ```

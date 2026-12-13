@@ -47,7 +47,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
     MT = 6; SB = 7; SP = ARMv6M.SP; LNK = ARMv6M.LR;
 
-    maxCode = 8000; maxStrx = 2400; maxTD = 160; C24 = 1000000H;
+    maxCode = 30000; maxStrx = 4800; maxTD = 160; C24 = 1000000H;
     rm0Version = 2;
     staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3;
     branchWords = 3;
@@ -84,7 +84,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
     RH: LONGINT;  (*available registers R[0] ... R[H-1]*)
     curSB: LONGINT; (*current static base in SB*)
     frame: LONGINT; (*frame offset changed in SaveRegs and RestoreRegs*)
-    codeFix, typeFixCount: INTEGER;
+    codeFix, relocationEnd, typeFixCount: INTEGER;
     typeFix: ARRAY maxTD OF RECORD site, bank, entry: INTEGER END;
     check: BOOLEAN; (*emit run-time checks*)
     version: INTEGER; (* 0 = RISC-0, 1 = RISC-5 *)
@@ -108,9 +108,13 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   END ORDSET;
 
   PROCEDURE ShiftBits (x, n: INTEGER): INTEGER;
-    VAR y: INTEGER;
+    VAR y, shift: INTEGER;
     BEGIN
-      IF n < 0 THEN y := LSR(x, -n) ELSE y := LSL(x, n) END;
+      IF n < 0 THEN
+        shift := -n MOD 32; y := ASR(x, shift);
+        IF (shift # 0) & (x < 0) THEN INC(y, LSL(1, 32-shift)) END
+      ELSE y := LSL(x, n)
+      END;
       RETURN y
     END ShiftBits;
 
@@ -164,11 +168,6 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
     RETURN c DIV 800H = 5
   END IsCMPIm;
 
-  PROCEDURE RemoveRedundantCmp;
-  BEGIN
-    IF (pc >= 2) & ~ARMv6M.IsLThumb32(armcode[pc - 2]) & IsCMPIm(armcode[pc - 1]) THEN DEC(pc) END
-  END RemoveRedundantCmp;
-
   (* op # Mov: R.a := R.b op R.c; op = Mov: R.a := R.c *)
   (* S=1: change NZCV according R.a after *)
   PROCEDURE Put00 (S: INTEGER; op, a, b, c: LONGINT);
@@ -177,7 +176,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   BEGIN (*emit format-0 instruction
     code[pc] := ((a*10H + b) * 10H + op) * 10000H + c; *)
 
-    ASSERT(S IN {0,1}, 20);
+    ASSERT(S IN {0,1});
 
     IF ORS.errcnt = 0 THEN
 
@@ -186,17 +185,15 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
       v := 12 IN BITS(op);
       IF v THEN DEC(op, V) END;
 
-      ASSERT(op DIV 10H = 0, 21);
-      ASSERT(a DIV 10H = 0, 22);
-      ASSERT(b DIV 10H = 0, 23);
-      ASSERT(c DIV 10H = 0, 24);
+      ASSERT(op DIV 10H = 0);
+      ASSERT(a DIV 10H = 0);
+      ASSERT(b DIV 10H = 0);
+      ASSERT(c DIV 10H = 0);
 
       INCL(RM, a);
 
-      IF ~((op IN {Add,Sub}) & u) THEN RemoveRedundantCmp END;
-
-      CASE op MOD 10H OF Mov: (* R.a := R.c *)
-        ASSERT(~v, 100);
+      IF op MOD 10H = Mov THEN (* R.a := R.c *)
+        ASSERT(~v);
         IF ~u THEN
           IF c = SP THEN
             ARMv6M.EmitADDSPIm(armcode, pc, ER(a), 0);
@@ -209,17 +206,17 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
             ARMv6M.EmitMOVSR(armcode, pc, ER(a), ER(c))
           END
         ELSE
-          ASSERT(b = 0, 101);
-          ASSERT(c IN {0,1}, 102);
+          ASSERT(b = 0);
+          ASSERT(c IN {0,1});
           IF c = 0 THEN
             ORS.Mark("unsupported Thumb instruction or operand")
           ELSE (* c = 1 *)
             ORS.Mark("unsupported Thumb instruction or operand") (* TODO *)
           END
         END
-      | Lsl: (* R.a := R.b <- R.c *)
-        ASSERT(~u, 104);
-        ASSERT(~v, 105);
+      ELSIF op MOD 10H = Lsl THEN (* R.a := R.b <- R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
         IF a = b THEN
           ARMv6M.EmitLSLSR(armcode, pc, ER(a), ER(c))
         ELSIF a # c THEN
@@ -229,14 +226,14 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           r := RH;
           IF (a < MT) & (r <= a) THEN r := a + 1 END;
           IF (b < MT) & (r <= b) THEN r := b + 1 END;
-          ASSERT(r < MT, 100);
+          ASSERT(r < MT);
           Put00(0, Mov, r, 0, a);
           Put00(0, Mov, a, 0, b);
           ARMv6M.EmitLSLSR(armcode, pc, ER(a), ER(r))
         END
-      | Asr: (* R.a := R.b -> R.c *)
-        ASSERT(~u, 109);
-        ASSERT(~v, 110);
+      ELSIF op MOD 10H = Asr THEN (* R.a := R.b -> R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
         IF a = b THEN
           ARMv6M.EmitASRSR(armcode, pc, ER(a), ER(c))
         ELSIF a # c THEN
@@ -246,14 +243,14 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           r := RH;
           IF (a < MT) & (r <= a) THEN r := a + 1 END;
           IF (b < MT) & (r <= b) THEN r := b + 1 END;
-          ASSERT(r < MT, 100);
+          ASSERT(r < MT);
           Put00(0, Mov, r, 0, a);
           Put00(0, Mov, a, 0, b);
           ARMv6M.EmitASRSR(armcode, pc, ER(a), ER(r))
         END
-      | Ror: (* R.a := R.b rot R.c *)
-        ASSERT(~u, 114);
-        ASSERT(~v, 115);
+      ELSIF op MOD 10H = Ror THEN (* R.a := R.b rot R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
         IF a = b THEN
           ARMv6M.EmitRORSR(armcode, pc, ER(a), ER(c))
         ELSIF a # c THEN
@@ -263,14 +260,14 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           r := RH;
           IF (a < MT) & (r <= a) THEN r := a + 1 END;
           IF (b < MT) & (r <= b) THEN r := b + 1 END;
-          ASSERT(r < MT, 100);
+          ASSERT(r < MT);
           Put00(0, Mov, r, 0, a);
           Put00(0, Mov, a, 0, b);
           ARMv6M.EmitRORSR(armcode, pc, ER(a), ER(r))
         END
-      | And: (* R.a := R.b & R.c *)
-        ASSERT(~u, 119);
-        ASSERT(~v, 120);
+      ELSIF op MOD 10H = And THEN (* R.a := R.b & R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
         IF a = b THEN
           ARMv6M.EmitANDSR(armcode, pc, ER(a), ER(c))
         ELSIF a = c THEN
@@ -280,10 +277,10 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           Put00(0, Mov, a, 0, b);
           ARMv6M.EmitANDSR(armcode, pc, ER(a), ER(c))
         END
-      | Ann: (* R.a := R.b & ~R.c *)
-        ASSERT(~u, 124);
-        ASSERT(~v, 125);
-        ASSERT(b # c, 100); (* in this case, emit R.a := 0 *)
+      ELSIF op MOD 10H = Ann THEN (* R.a := R.b & ~R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
+        ASSERT(b # c); (* in this case, emit R.a := 0 *)
         IF a = b THEN (* R.a := R.a & ~R.c *)
           ARMv6M.EmitBICSR(armcode, pc, ER(a), ER(c))
         ELSIF a # c THEN
@@ -293,14 +290,14 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           r := RH;
           IF (a < MT) & (r <= a) THEN r := a + 1 END;
           IF (b < MT) & (r <= b) THEN r := b + 1 END;
-          ASSERT(r < MT, 100);
+          ASSERT(r < MT);
           Put00(0, Mov, r, 0, a);
           Put00(0, Mov, a, 0, b);
           ARMv6M.EmitBICSR(armcode, pc, ER(a), ER(r))
         END
-      | Ior: (* R.a := R.b or R.c *)
-        ASSERT(~u, 104);
-        ASSERT(~v, 105);
+      ELSIF op MOD 10H = Ior THEN (* R.a := R.b or R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
         IF a = b THEN
           ARMv6M.EmitORRSR(armcode, pc, ER(a), ER(c))
         ELSIF a = c THEN
@@ -310,9 +307,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           Put00(0, Mov, a, 0, b);
           ARMv6M.EmitORRSR(armcode, pc, ER(a), ER(c))
         END
-      | Xor: (* R.a := R.b xor R.c *)
-        ASSERT(~u, 109);
-        ASSERT(~v, 110);
+      ELSIF op MOD 10H = Xor THEN (* R.a := R.b xor R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
         IF a = b THEN
           ARMv6M.EmitEORSR(armcode, pc, ER(a), ER(c))
         ELSIF a = c THEN
@@ -322,8 +319,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           Put00(0, Mov, a, 0, b);
           ARMv6M.EmitEORSR(armcode, pc, ER(a), ER(c))
         END
-      | Add: (* R.a := R.b + R.c *)
-        ASSERT(~v, 114);
+      ELSIF op MOD 10H = Add THEN (* R.a := R.b + R.c *)
+        ASSERT(~v);
         IF ~u THEN
           IF b = SP THEN
             ARMv6M.EmitADDSPR(armcode, pc, ER(a), ER(c));
@@ -349,30 +346,30 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           ELSE ORS.Mark("unsupported Thumb instruction or operand")
           END
         END
-      | Sub: (* R.a := R.b - R.c *)
-        ASSERT(~v, 119);
+      ELSIF op MOD 10H = Sub THEN (* R.a := R.b - R.c *)
+        ASSERT(~v);
         IF ~u THEN
           ARMv6M.EmitSUBSR(armcode, pc, ER(a), ER(b), ER(c))
         ELSE (* with carry *)
-          ASSERT(a = b, 120);
+          ASSERT(a = b);
           ARMv6M.EmitSBCSR(armcode, pc, ER(a), ER(c))
         END
-      | Mul: (* R.a := R.b * R.c *)
-        ASSERT(~v, 124);
+      ELSIF op MOD 10H = Mul THEN (* R.a := R.b * R.c *)
+        ASSERT(~v);
         IF ~u THEN
           IF (a # b) & (a = c) THEN r := b; b := c; c := r END;
-          ASSERT(a = b, 126);
+          ASSERT(a = b);
           ARMv6M.EmitMULSR(armcode, pc, ER(a), ER(c))
         ELSE
           ORS.Mark("unsupported Thumb instruction or operand")
         END
-      | Div: (* R.a := R.b div R.c *)
-        ASSERT(~u, 103);
-        ASSERT(~v, 104);
+      ELSIF op MOD 10H = Div THEN (* R.a := R.b div R.c *)
+        ASSERT(~u);
+        ASSERT(~v);
         ORS.Mark("not implemented")
-      | Fad,Fsb,Fml,Fdv:
-        ASSERT(~u, 108);
-        ASSERT(~v, 109);
+      ELSIF op MOD 10H IN {Fad,Fsb,Fml,Fdv} THEN
+        ASSERT(~u);
+        ASSERT(~v);
         ORS.Mark("not implemented")
       END
 
@@ -389,8 +386,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE MovIm (S: INTEGER; a: INTEGER; im: INTEGER);
     VAR shift: INTEGER;
   BEGIN
-    ASSERT(S IN {0,1}, 20);
-    ASSERT(a IN {0..14}, 21);
+    ASSERT(S IN {0,1});
+    ASSERT(a IN {0..14});
 
     INCL(RM, a);
 
@@ -445,8 +442,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
         END
       END
     ELSE (* a = SP *)
-      ASSERT(RH < MT, 100);
-      ASSERT(RH # SP, 101);
+      ASSERT(RH < MT);
+      ASSERT(RH # SP);
       MovIm(S, RH, im);
       Put00(S, Mov, SP, 0, RH)
     END
@@ -461,19 +458,19 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
     IF im < 0 THEN INC(op, V) END ;
     code[pc] := (((a+40H) * 10H + b) * 10H + op) * 10000H + (im MOD 10000H); INC(pc) *)
 
-    ASSERT(S IN {0,1}, 20);
+    ASSERT(S IN {0,1});
 
     IF ORS.errcnt = 0 THEN
 
       v := 12 IN BITS(op);
       IF v THEN DEC(op, V) END;
-      ASSERT(~v, 100);
+      ASSERT(~v);
 
       u := 13 IN BITS(op);
       IF u THEN
-        ASSERT(im DIV 10000H = 0, 21);
+        ASSERT(im DIV 10000H = 0);
         DEC(op, U);
-        ASSERT(op = Mov, 100);
+        ASSERT(op = Mov);
         im := im * 10000H
       END;
 
@@ -484,15 +481,13 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
       (* im: any const *)
 
-      ASSERT(op DIV 10H = 0, 22);
-      ASSERT(a DIV 10H = 0, 23);
-      ASSERT(b DIV 10H = 0, 24);
+      ASSERT(op DIV 10H = 0);
+      ASSERT(a DIV 10H = 0);
+      ASSERT(b DIV 10H = 0);
 
       IF ~((op = Cmp) & (a = b) & (im = 0)) THEN (* ~Cmp *)
         INCL(RM, a)
       END;
-
-      RemoveRedundantCmp;
 
       op := op MOD 10H;
       IF op IN {Lsl,Asr,Ror} THEN
@@ -501,7 +496,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
         ELSIF (im = 32) & (op = Ror) & (S = 1) THEN
           IF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 100);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
@@ -509,15 +504,15 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
             Put00(S, op, a, b, a)
           END
         ELSE
-          CASE op OF Lsl: (* R.a := R.b <- im *)
+          IF op = Lsl THEN (* R.a := R.b <- im *)
             ARMv6M.EmitLSLSIm(armcode, pc, ER(a), ER(b), im)
-          | Asr: (* R.a := R.b -> im *)
+          ELSIF op = Asr THEN (* R.a := R.b -> im *)
             ARMv6M.EmitASRSIm(armcode, pc, ER(a), ER(b), im)
-          | Ror: (* R.a := R.b rot im *)
+          ELSIF op = Ror THEN (* R.a := R.b rot im *)
             IF a = b THEN
               r := RH;
               IF (a < MT) & (r <= a) THEN r := a + 1 END;
-              ASSERT(r < MT, 101);
+              ASSERT(r < MT);
               MovIm(0, r, im);
               Put00(S, op, a, b, r)
             ELSE
@@ -529,96 +524,104 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
       ELSIF op = Mov THEN
         MovIm(S, a, im)
       ELSE
-        CASE op OF And: (* R.a := R.b & im *)
+        IF op = And THEN (* R.a := R.b & im *)
           IF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 102);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
             MovIm(0, a, im);
             Put00(S, op, a, b, a)
           END
-        | Ior: (* R.a := R.b or im *)
+        ELSIF op = Ior THEN (* R.a := R.b or im *)
           IF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 102);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
             MovIm(0, a, im);
             Put00(S, op, a, b, a)
           END
-        | Xor: (* R.a := R.b xor im *)
+        ELSIF op = Xor THEN (* R.a := R.b xor im *)
           IF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 102);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
             MovIm(0, a, im);
             Put00(S, op, a, b, a)
           END
-        | Add: (* R.a := R.b + im *)
+        ELSIF op = Add THEN (* R.a := R.b + im *)
           IF (ER(a) DIV 8 = 0) & (ER(b) DIV 8 = 0) & ((im DIV 8 = 0) OR (im DIV 100H = 0) & (a = b)) THEN
             ARMv6M.EmitADDSIm(armcode, pc, ER(a), ER(b), im)
-          ELSIF (b = SP) & (im MOD 4 = 0) THEN
-            ARMv6M.EmitADDSPIm(armcode, pc, ER(a), im DIV 4);
+          ELSIF (a = SP) & (b = SP) & (im MOD 4 = 0) THEN
+            WHILE im >= 508 DO ARMv6M.EmitADDSPIm(armcode, pc, SP, 127); DEC(im, 508) END;
+            IF im # 0 THEN ARMv6M.EmitADDSPIm(armcode, pc, SP, im DIV 4) END
+          ELSIF b = SP THEN
+            IF (im MOD 4 = 0) & (im >= 0) & (im < 1024) THEN
+              ARMv6M.EmitADDSPIm(armcode, pc, ER(a), im DIV 4)
+            ELSE
+              MovIm(0, a, im); ARMv6M.EmitADDSPR(armcode, pc, ER(a), ER(a))
+            END;
             IF S = 1 THEN UpdateFlags(a) END
           ELSIF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 108);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
             MovIm(0, a, im);
             Put00(S, op, a, b, a)
           END
-        | Sub: (* R.a := R.b - im *)
+        ELSIF op = Sub THEN (* R.a := R.b - im *)
           IF (a = b) & (im = 0) THEN (* Cmp *)
-            ASSERT(S = 1, 100);
+            ASSERT(S = 1);
             UpdateFlags(a)
           ELSIF (ER(a) DIV 8 = 0) & (ER(b) DIV 8 = 0) & ((im DIV 8 = 0) OR (im DIV 100H = 0) & (a = b)) THEN
             ARMv6M.EmitSUBSIm(armcode, pc, ER(a), ER(b), im)
           ELSIF (a = SP) & (b = SP) & (im MOD 4 = 0) THEN
-            ARMv6M.EmitSUBSPIm(armcode, pc, im DIV 4);
+            WHILE im >= 508 DO ARMv6M.EmitSUBSPIm(armcode, pc, 127); DEC(im, 508) END;
+            IF im # 0 THEN ARMv6M.EmitSUBSPIm(armcode, pc, im DIV 4) END;
             IF S = 1 THEN UpdateFlags(a) END
           ELSIF (b = LNK) & (a # b) THEN
             Put00(0, Mov, a, 0, b);
             Put10(S, Sub, a, a, im)
           ELSIF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 111);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
             MovIm(0, a, im);
             Put00(S, op, a, b, a)
           END
-        | Mul: (* R.a := R.b * im *)
+        ELSIF op = Mul THEN (* R.a := R.b * im *)
           IF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 112);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
             MovIm(0, a, im);
             Put00(S, op, a, b, a)
           END
-        | Div: (* R.a := R.b div im *)
+        ELSIF op = Div THEN (* R.a := R.b div im *)
           IF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 113);
+            ASSERT(r < MT);
             MovIm(0, r, im);
             Put00(S, op, a, b, r)
           ELSE
             MovIm(0, a, im);
             Put00(S, op, a, b, a)
           END
-        | Fad,Fsb,Fml,Fdv:
+        ELSIF op IN {Fad,Fsb,Fml,Fdv} THEN
           IF a = b THEN
             r := RH; IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 114);
+            ASSERT(r < MT);
             MovIm(0, r, im); (* TODO: optimize: move to coprocessor register... *)
             Put00(S, op, a, b, r)
           ELSE
@@ -644,7 +647,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
       Put0(op, a, b, RH)
     END *)
 
-    ASSERT(op DIV 10H = 0, 20);
+    ASSERT(op DIV 10H = 0);
 
     Put1(op, a, b, im)
   END Put1a;
@@ -655,33 +658,34 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   BEGIN (*emit load/store instruction
     code[pc] := ((op * 10H + a) * 10H + b) * 100000H + (off MOD 100000H); INC(pc) *)
 
-    ASSERT(S IN {0,1}, 20);
+    ASSERT(S IN {0,1});
 
     IF ORS.errcnt = 0 THEN
 
-      ASSERT(a DIV 10H = 0, 21);
-      ASSERT(b DIV 10H = 0, 22);
+      ASSERT(a DIV 10H = 0);
+      ASSERT(b DIV 10H = 0);
 
-      ASSERT(off >= 0, 23);
-      ASSERT(off < 100000H, 24);
+      ASSERT(off >= 0);
+      ASSERT(off < 100000H);
 
       v := ODD(op); IF v THEN DEC(op) END;
-
-      RemoveRedundantCmp;
 
       IF op = Ldr THEN (* R.a := Mem[R.b + off] *)
         INCL(RM, a);
         IF ~v THEN (* load word *)
-          ASSERT(off MOD 4 = 0, 100);
-          IF (b = SP) OR (off DIV 4 DIV 32 = 0) THEN
+          ASSERT(off MOD 4 = 0);
+          IF ((b = SP) & (off < 1024)) OR (off < 128) THEN
             ARMv6M.EmitLDRIm(armcode, pc, ER(a), ER(b), off DIV 4)
+          ELSIF b = SP THEN
+            MovIm(0, a, off); ARMv6M.EmitADDSPR(armcode, pc, ER(a), ER(a));
+            ARMv6M.EmitLDRIm(armcode, pc, ER(a), ER(a), 0)
           ELSIF a # b THEN
             MovIm(0, a, off);
             ARMv6M.EmitLDRR(armcode, pc, ER(a), ER(b), ER(a))
           ELSE
             r := RH;
             IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 101);
+            ASSERT(r < MT);
             MovIm(0, r, off);
             ARMv6M.EmitLDRR(armcode, pc, ER(a), ER(b), ER(r))
           END
@@ -695,14 +699,14 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
             ELSE
               r := RH;
               IF (a < MT) & (r <= a) THEN r := a + 1 END;
-              ASSERT(r < MT, 101);
+              ASSERT(r < MT);
               MovIm(0, r, off);
               ARMv6M.EmitLDRBR(armcode, pc, ER(a), ER(b), ER(r))
             END
           ELSE
             r := RH;
             IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 101);
+            ASSERT(r < MT);
             MovIm(0, r, off);
             ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
             ARMv6M.EmitLDRBIm(armcode, pc, ER(a), ER(r), 0)
@@ -711,16 +715,20 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
         IF S = 1 THEN UpdateFlags(a) END
       ELSIF op = Str THEN (* Mem[R.b + off] := R.a *)
         IF ~v THEN (* store word *)
-          ASSERT(off MOD 4 = 0, 102);
-          IF (b = SP) OR (off DIV 4 DIV 32 = 0) THEN
+          ASSERT(off MOD 4 = 0);
+          IF ((b = SP) & (off < 1024)) OR (off < 128) THEN
             ARMv6M.EmitSTRIm(armcode, pc, ER(a), ER(b), off DIV 4)
           ELSE
             r := RH;
             IF (a < MT) & (r <= a) THEN r := a + 1 END;
             IF (b < MT) & (r <= b) THEN r := b + 1 END;
-            ASSERT(r < MT, 101);
+            ASSERT(r < MT);
             MovIm(0, r, off);
-            ARMv6M.EmitSTRR(armcode, pc, ER(a), ER(b), ER(r))
+            IF b = SP THEN
+              ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
+              ARMv6M.EmitSTRIm(armcode, pc, ER(a), ER(r), 0)
+            ELSE ARMv6M.EmitSTRR(armcode, pc, ER(a), ER(b), ER(r))
+            END
           END
         ELSE (* store byte *)
           IF b # SP THEN
@@ -730,14 +738,14 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
               r := RH;
               IF (a < MT) & (r <= a) THEN r := a + 1 END;
               IF (b < MT) & (r <= b) THEN r := b + 1 END;
-              ASSERT(r < MT, 101);
+              ASSERT(r < MT);
               MovIm(0, r, off);
               ARMv6M.EmitSTRBR(armcode, pc, ER(a), ER(b), ER(r))
             END
           ELSE
             r := RH;
             IF (a < MT) & (r <= a) THEN r := a + 1 END;
-            ASSERT(r < MT, 103);
+            ASSERT(r < MT);
             MovIm(0, r, off);
             ARMv6M.EmitADDSPR(armcode, pc, ER(r), ER(r));
             ARMv6M.EmitSTRBIm(armcode, pc, ER(a), ER(r), 0)
@@ -757,40 +765,21 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE CondRISCToARM (cond: INTEGER): INTEGER;
     VAR result: INTEGER;
   BEGIN
-    CASE cond OF MI: result := ARMv6M.MI
-    | EQ: result := ARMv6M.EQ
-    | 2: result := ARMv6M.CC
-    | LT: result := ARMv6M.LT
-    | LE: result := ARMv6M.LE
-    | 7: result := ARMv6M.AL
-    | PL: result := ARMv6M.PL
-    | NE: result := ARMv6M.NE
-    | 10: result := ARMv6M.CS
-    | GE: result := ARMv6M.GE
-    | GT: result := ARMv6M.GT
+    IF cond = MI THEN result := ARMv6M.MI
+    ELSIF cond = EQ THEN result := ARMv6M.EQ
+    ELSIF cond = 2 THEN result := ARMv6M.CC
+    ELSIF cond = LT THEN result := ARMv6M.LT
+    ELSIF cond = LE THEN result := ARMv6M.LE
+    ELSIF cond = 7 THEN result := ARMv6M.AL
+    ELSIF cond = PL THEN result := ARMv6M.PL
+    ELSIF cond = NE THEN result := ARMv6M.NE
+    ELSIF cond = 10 THEN result := ARMv6M.CS
+    ELSIF cond = GE THEN result := ARMv6M.GE
+    ELSIF cond = GT THEN result := ARMv6M.GT
     (* | 15: result := 15 *)
     END
     RETURN result
   END CondRISCToARM;
-
-(*
-  PROCEDURE CondARMToRISC (armcond: INTEGER): INTEGER;
-  BEGIN
-    CASE armcond OF ARMv6M.EQ: result := EQ
-    | ARMv6M.NE: result := NE
-    | ARMv6M.CS: result := 10
-    | ARMv6M.CC: result := 2
-    | ARMv6M.MI: result := MI
-    | ARMv6M.PL: result := PL
-    | ARMv6M.GE: result := GE
-    | ARMv6M.LT: result := LT
-    | ARMv6M.GT: result := GT
-    | ARMv6M.LE: result := LE
-    | ARMv6M.AL: result := 7
-    (* | 15: result := 15 *)
-    END
-  END CondARMToRISC;
-*)
 
   PROCEDURE negated(cond: LONGINT): LONGINT;
     BEGIN RETURN (cond + 8) MOD 16
@@ -804,24 +793,24 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
     IF ORS.errcnt = 0 THEN
 
-      ASSERT(op DIV 4 = 0, 20);
-      ASSERT(cond DIV 10H = 0, 21);
+      ASSERT(op DIV 4 = 0);
+      ASSERT(cond DIV 10H = 0);
 
-      CASE op OF BR: (* if cond, then PC := R.c *)
+      IF op = BR THEN (* if cond, then PC := R.c *)
         IF off IN {0..15} THEN
-          ASSERT(cond = 7, 102);
+          ASSERT(cond = 7);
           ARMv6M.EmitBX(armcode, pc, ER(off))
         ELSIF off = 10H THEN
           (* return from interrupt *)
           ORS.Mark("unsupported Thumb instruction or operand")
         ELSE ORS.Mark("unsupported Thumb instruction or operand")
         END
-      | BLR:
+      ELSIF op = BLR THEN
         IF off MOD 10H = MT THEN (* Trap or New *)
           off := off DIV 10H MOD 10000000H;
           (* see Kernel.Trap, System.Trap *)
           IF off MOD 10H = 0 THEN (* New *)
-            ASSERT(cond = 7, 100);
+            ASSERT(cond = 7);
             (* NOTE: New() arguments in R0, R1 *)
             ARMv6M.EmitSVC(armcode, pc, off MOD 10H)
           ELSIF cond = 7 THEN
@@ -837,15 +826,15 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
             pc := pc1
           END
         ELSE (* if cond, then LNK := PC+1; PC := R.c *)
-          ASSERT(off DIV 10H = 0, 101);
-          ASSERT(cond = 7, 102);
-          ASSERT(off # 15, 103);
+          ASSERT(off DIV 10H = 0);
+          ASSERT(cond = 7);
+          ASSERT(off # 15);
           INCL(RM, LNK);
           ARMv6M.EmitBLX(armcode, pc, ER(off))
         END
-      | BC: (* if cond, then PC := PC+1+offset *)
-        ASSERT(off >= -800000H, 102);
-        ASSERT(off < 800000H, 103);
+      ELSIF op = BC THEN (* if cond, then PC := PC+1+offset *)
+        ASSERT(off >= -800000H);
+        ASSERT(off < 800000H);
 
           DEC(off);
 
@@ -865,9 +854,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
           END
         END
 
-      | BL: (* if cond, then LNK := PC+1; PC := PC+1+offset *)
-        ASSERT(off >= -800000H, 104);
-        ASSERT(off < 800000H, 105);
+      ELSIF op = BL THEN (* if cond, then LNK := PC+1; PC := PC+1+offset *)
+        ASSERT(off >= -800000H);
+        ASSERT(off < 800000H);
 
         INCL(RM, LNK);
 
@@ -911,7 +900,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE fix (at, with: LONGINT);
   BEGIN
     IF ORS.errcnt = 0 THEN
-      ASSERT(armcode[at] DIV 10000000H MOD 10H = 0EH, 100) (* BC *)
+      ASSERT(armcode[at] DIV 10000000H MOD 10H = 0EH) (* BC *)
     END;
     armcode[at] := armcode[at] DIV C24 * C24 + (with MOD C24)
   END fix;
@@ -961,7 +950,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   BEGIN
     IF (pc + 2 < maxCode) & (bank >= 0) & (bank < 16) & (target >= 0) THEN
       armcode[pc] := (kind * 16 + bank) * 10000H + codeFix;
-      armcode[pc+1] := target; codeFix := pc; INC(pc, 2)
+      armcode[pc+1] := target; codeFix := pc; INC(pc, 2); relocationEnd := pc
     ELSE ORS.Mark("invalid relocation")
     END
   END Relocate;
@@ -991,7 +980,7 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE load0 (S: INTEGER; VAR x: Item);
     VAR op, pc0, pc1: LONGINT;
   BEGIN
-    ASSERT(S IN {0,1}, 20);
+    ASSERT(S IN {0,1});
     IF x.type.size = 1 THEN op := Ldr+1 ELSE op := Ldr END ;
     IF x.mode # Reg THEN
       IF x.mode = ORB.Const THEN
@@ -1066,8 +1055,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
   PROCEDURE IsFlagsUp0 (r: INTEGER): BOOLEAN;
     VAR res: BOOLEAN;
   BEGIN
-    res := ~ARMv6M.IsLThumb32(armcode[pc - 2]) & IsCMPIm(armcode[pc - 1]);
-    ASSERT(~res OR (armcode[pc - 1] DIV 100H MOD 8 = ER(r)), 100);
+    res := (pc >= 2) & (pc # relocationEnd) & ~ARMv6M.IsLThumb32(armcode[pc - 2]) &
+        IsCMPIm(armcode[pc - 1]);
+    ASSERT(~res OR (armcode[pc - 1] DIV 100H MOD 8 = ER(r)));
     RETURN res
   END IsFlagsUp0;
 
@@ -1371,123 +1361,33 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
     END
   END MulOp;
 
-  (*
-http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
-      p. 14
-  *)
-  PROCEDURE Div0 (Rx, Ry, Rq, Rr: INTEGER);
-    VAR Ri, Rtmp, pc0, pc1: INTEGER;
-  BEGIN
-    (* q := ABS(x) *)
-      Put00(1, Mov, Rq, 0, Rx);
-      pc0 := pc; Put3orig(BC, GE, 0);
-        RSBS0(Rq);
-      fix(pc0, pc - pc0 - 1);
-
-    Put10(0, Mov, Rr, 0, 0);
-    incR; Ri := RH-1; Rtmp := RH;
-      Put10(0, Mov, Ri, 0, 32);
-      (* REPEAT *) pc0 := pc;
-        (* rq := rq * 2 *)
-          Put00(1, Add, Rq, Rq, Rq);
-          Put00(0, Add+U, Rr, Rr, Rr);
-        (* IF r >= y *)
-          Put00(1, Sub, Rtmp, Rr, Ry);
-          pc1 := pc; Put3orig(BC, LT, 0);
-        (* THEN *)
-            Put00(0, Mov, Rr, 0, Rtmp);
-            Put10(0, Add, Rq, Rq, 1);
-        (* END *) fix(pc1, pc - pc1 - 1);
-        (* DEC(i) *)
-          Put10(1, Sub, Ri, Ri, 1);
-      (* UNTIL i = 0 *)
-        Put3orig(BC, NE, pc0 - pc - 1);
-    DEC(RH);
-
-    (* IF x < 0 *)
-      Put1(Cmp, Rx, Rx, 0);
-      pc0 := pc; Put3orig(BC, GE, 0);
-    (* THEN *)
-        (* q := -q *)
-          RSBS0(Rq);
-        (* IF r # 0 *)
-          Put1(Cmp, Rr, Rr, 0);
-          pc1 := pc; Put3orig(BC, EQ, 0);
-        (* THEN *)
-            Put10(0, Sub, Rq, Rq, 1);
-            Put00(0, Sub, Rr, Ry, Rr);
-        (* END *) fix(pc1, pc - pc1 - 1);
-    (* END *) fix(pc0, pc - pc0 - 1);
-  END Div0;
-
-  PROCEDURE DivOp*(op: LONGINT; VAR x, y: Item);   (* x := x op y *)
-    VAR e: LONGINT;
-  BEGIN
-    IF op = ORS.div THEN
-      IF (x.mode = ORB.Const) & (y.mode = ORB.Const) THEN
-        IF y.a > 0 THEN x.a := x.a DIV y.a ELSE ORS.Mark("bad divisor") END
-      ELSIF (y.mode = ORB.Const) & (y.a >= 2) & (log2(y.a, e) = 1) THEN load0(0, x); Put1(Asr, x.r, x.r, e)
-      ELSIF y.mode = ORB.Const THEN
-        IF y.a > 0 THEN load0(0, x);
-          (*
-          Put1a(Div, x.r, x.r, y.a)
-          *)
-          incR; incR; incR;
-            Put10(0, Mov, RH-3, 0, y.a); Div0(x.r, RH-3, RH-2, RH-1);
-            Put0(Mov, x.r, 0, RH-2);
-          DEC(RH, 3)
-        ELSE ORS.Mark("bad divisor") END
-      ELSE load(y);
-        IF check THEN Trap(LE, 6) END ;
-        load0(0, x);
-        (*
-        Put0(Div, RH-2, x.r, y.r);
-        *)
-        incR; incR; Div0(x.r, y.r, RH-2, RH-1); DEC(RH, 2);
-        Put0(Mov, RH-2, 0, RH-2+2);
-        DEC(RH); x.r := RH-1
-      END
-    ELSE (*op = ORS.mod*)
-      IF (x.mode = ORB.Const) & (y.mode = ORB.Const) THEN
-        IF y.a > 0 THEN x.a := x.a MOD y.a ELSE ORS.Mark("bad modulus") END
-      ELSIF (y.mode = ORB.Const) & (y.a >= 2) & (log2(y.a, e) = 1) THEN load0(0, x);
-        IF e <= 16 THEN Put1(And, x.r, x.r, y.a-1) ELSE Put10(0, Lsl, x.r, x.r, 32-e); Put1(Ror, x.r, x.r, 32-e) END
-      ELSIF y.mode = ORB.Const THEN
-        IF y.a > 0 THEN
-          load0(0, x);
-          (*
-          Put1a(Div, x.r, x.r, y.a);
-          Put0(Mov+U, x.r, 0, 0)
-          *)
-          incR; incR; incR;
-            Put10(0, Mov, RH-3, 0, y.a); Div0(x.r, RH-3, RH-2, RH-1);
-            Put0(Mov, x.r, 0, RH-1);
-          DEC(RH, 3)
-        ELSE ORS.Mark("bad modulus")
-        END
-      ELSE load(y);
-        IF check THEN Trap(LE, 6) END;
-        load0(0, x);
-        (*
-        Put0(Div, RH-2, x.r, y.r);
-        Put0(Mov+U, RH-2, 0, 0);
-        *)
-        incR; incR; Div0(x.r, y.r, RH-2, RH-1); DEC(RH, 2);
-        Put0(Mov, RH-2, 0, RH-1+2);
-        DEC(RH); x.r := RH-1
-      END
-    END
-  END DivOp;
-
-  (* Code generation for REAL operators *)
-
   (* The immediate following SVC encodes the physical registers. The runtime
      consumes it and advances the exception return PC past it. *)
-  PROCEDURE SoftReal(service, dest, lhs, rhs, relation: INTEGER);
+  PROCEDURE ArithmeticService(service, dest, lhs, rhs, relation: INTEGER);
   BEGIN
     ARMv6M.EmitSVC(armcode, pc, service);
     armcode[pc] := ER(dest) + 8*ER(lhs) + 64*ER(rhs) + 512*relation; INC(pc)
-  END SoftReal;
+  END ArithmeticService;
+
+  PROCEDURE DivOp*(op: LONGINT; VAR x, y: Item);
+    VAR shift, service: INTEGER;
+  BEGIN
+    IF (y.mode = ORB.Const) & (y.a <= 0) THEN ORS.Mark("bad divisor")
+    ELSIF (x.mode = ORB.Const) & (y.mode = ORB.Const) THEN
+      IF op = ORS.div THEN x.a := x.a DIV y.a ELSE x.a := x.a MOD y.a END
+    ELSIF (y.mode = ORB.Const) & (y.a >= 2) & (log2(y.a, shift) = 1) THEN
+      load0(0, x);
+      IF op = ORS.div THEN Put1(Asr, x.r, x.r, shift)
+      ELSIF shift <= 16 THEN Put1(And, x.r, x.r, y.a-1)
+      ELSE Put10(0, Lsl, x.r, x.r, 32-shift); Put1(Ror, x.r, x.r, 32-shift)
+      END
+    ELSE
+      IF y.mode # ORB.Const THEN load(y); IF check THEN Trap(LE, 6) END END;
+      IF op = ORS.div THEN service := 24 ELSE service := 25 END;
+      load0(0, x); load0(0, y);
+      ArithmeticService(service, RH-2, x.r, y.r, 0); DEC(RH); x.r := RH-1
+    END
+  END DivOp;
 
   PROCEDURE RealOp*(op: INTEGER; VAR x, y: Item);
     VAR service: INTEGER;
@@ -1498,7 +1398,7 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
     ELSE service := 20
     END;
     load0(0, x); load0(0, y);
-    SoftReal(service, RH-2, x.r, y.r, 0); DEC(RH); x.r := RH-1
+    ArithmeticService(service, RH-2, x.r, y.r, 0); DEC(RH); x.r := RH-1
   END RealOp;
 
   (* Code generation for set operators *)
@@ -1621,7 +1521,7 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
   PROCEDURE RealRelation*(op: INTEGER; VAR x, y: Item);
   BEGIN
     load0(0, x); load0(0, y);
-    SoftReal(23, x.r, x.r, y.r, op - ORS.eql);
+    ArithmeticService(23, x.r, x.r, y.r, op - ORS.eql);
     DEC(RH, 2); SetCC(x, NE)
   END RealRelation;
 
@@ -1812,29 +1712,57 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
     IF RH > 0 THEN SaveRegs(RH); RH := 0 END
   END PrepCall;
 
+  PROCEDURE ArgBytes(ptype: ORB.Type): INTEGER;
+    VAR p: ORB.Object; n, remaining: INTEGER;
+  BEGIN
+    p := ptype.dsc; n := 0; remaining := ptype.nofpar;
+    WHILE (remaining > 0) & (p # NIL) DO
+      INC(n, WordSize);
+      IF (p.type.form = ORB.Record) OR (p.type.form = ORB.Array) & (p.type.len < 0) THEN
+        INC(n, WordSize)
+      END;
+      p := p.next; DEC(remaining)
+    END;
+    RETURN n
+  END ArgBytes;
+
+  PROCEDURE ReserveArgs*(ptype: ORB.Type): BOOLEAN;
+    VAR bytes: INTEGER;
+  BEGIN
+    bytes := 0;
+    IF ptype.form = ORB.Proc THEN bytes := ArgBytes(ptype) END;
+    IF bytes # 0 THEN Put10(0, Sub, SP, SP, bytes); INC(frame, bytes) END;
+    RETURN bytes # 0
+  END ReserveArgs;
+
+  PROCEDURE SaveArg*(VAR offset: INTEGER);
+    VAR i: INTEGER;
+  BEGIN
+    FOR i := 0 TO RH-1 DO Put2(Str, i, SP, offset); INC(offset, WordSize) END;
+    RH := 0
+  END SaveArg;
+
   PROCEDURE Call*(VAR x: Item; r: LONGINT);
-    CONST check = FALSE;
-      (* is not necessary:
-          HardFault trap (with pc=0) will occur,
-          because no Thumb flag in initialSP
-      *)
+    VAR bytes, saved, i: INTEGER;
   BEGIN (*x.type.form = ORB.Proc*)
+    bytes := ArgBytes(x.type); saved := 0;
+    IF x.mode # ORB.Const THEN
+      IF x.mode <= ORB.Par THEN load0(0, x); Put00(0, Mov, MT-1, 0, x.r)
+      ELSE
+        Put20(0, Ldr, MT-1, SP, bytes); DEC(r); saved := WordSize
+      END
+    END;
+    IF bytes <= (MT-1) * WordSize THEN
+      FOR i := 0 TO bytes DIV WordSize-1 DO Put20(0, Ldr, i, SP, i*WordSize) END
+    END;
     IF x.mode = ORB.Const THEN
       IF x.r >= 0 THEN Put3(BL, 7, (x.a DIV 4)-pc-1)
       ELSE Relocate(importedCall, -x.r, x.a)
       END
     ELSE
-      IF x.mode <= ORB.Par THEN
-        IF check THEN load(x) ELSE load0(0, x) END;
-        DEC(RH)
-      ELSE
-        Put20(0, Ldr, RH, SP, 0); Put10(0, Add, SP, SP, 4);
-        IF check THEN Put1(Cmp, RH, RH, 0) END;
-        DEC(r); DEC(frame, 4)
-      END;
-      IF check THEN Trap(EQ, 5) END;
-      Put3(BLR, 7, RH)
+      Put3(BLR, 7, MT-1)
     END;
+    IF bytes + saved > 0 THEN Put10(0, Add, SP, SP, bytes+saved); DEC(frame, bytes+saved) END;
     IF x.type.base.form = ORB.NoTyp THEN (*procedure*) RH := 0
     ELSE (*function*)
       RH := MT;
@@ -1853,7 +1781,14 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
       ARMv6M.EmitPUSH(armcode, pc, {LNK});
       a := parblksize0Proc; r := 0;
       IF locblksize # parblksize0Proc THEN Put10(0, Sub, SP, SP, locblksize) END;
-      WHILE a < parblksize DO Put2(Str, r, SP, a); INC(r); INC(a, 4) END
+      IF parblksize > (MT-1) * WordSize THEN
+        WHILE a < parblksize DO
+          Put20(0, Ldr, 0, SP, locblksize + WordSize + a);
+          Put2(Str, 0, SP, a); INC(a, WordSize)
+        END
+      ELSE
+        WHILE a < parblksize DO Put2(Str, r, SP, a); INC(r); INC(a, WordSize) END
+      END
     ELSE (*interrupt procedure*)
       (* IF locblksize > 0H THEN ORS.Mark("locals not allowed") END; *)
       ARMv6M.EmitPUSH(armcode, pc, {LNK});
@@ -1861,7 +1796,8 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
       IF locblksize # parblksize0Int THEN Put10(0, Sub, SP, SP, locblksize) END;
       WHILE a < parblksize DO Put2(Str, r, SP, a); INC(r); INC(a, 4) END
     END;
-    RM := {}
+    RM := {};
+    IF parblksize > (MT-1) * WordSize THEN INCL(RM, LNK) END
   END Enter;
 
     PROCEDURE Fix (VAR code: ARRAY OF INTEGER; i: INTEGER);
@@ -2050,11 +1986,11 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
   END Odd;
 
   PROCEDURE Floor*(VAR x: Item);
-  BEGIN load0(0, x); SoftReal(22, x.r, x.r, x.r, 0)
+  BEGIN load0(0, x); ArithmeticService(22, x.r, x.r, x.r, 0)
   END Floor;
 
   PROCEDURE Float*(VAR x: Item);
-  BEGIN load0(0, x); SoftReal(21, x.r, x.r, x.r, 0)
+  BEGIN load0(0, x); ArithmeticService(21, x.r, x.r, x.r, 0)
   END Float;
 
   PROCEDURE Ord*(VAR x: Item);
@@ -2076,7 +2012,13 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
   BEGIN load0(0, x);
     IF fct = 0 THEN op := Lsl ELSIF fct = 1 THEN op := Asr ELSE op := Ror END ;
     IF y.mode = ORB.Const THEN Put1(op, x.r, x.r, y.a MOD 20H)
-    ELSE load0(0, y); Put0(op, RH-2, x.r, y.r); DEC(RH); x.r := RH-1
+    ELSE
+      load0(0, y);
+      IF op # Ror THEN
+        ARMv6M.EmitLSLSIm(armcode, pc, ER(y.r), ER(y.r), 27);
+        ARMv6M.EmitLSRSIm(armcode, pc, ER(y.r), ER(y.r), 27)
+      END;
+      Put0(op, RH-2, x.r, y.r); DEC(RH); x.r := RH-1
     END
   END Shift;
 
@@ -2125,7 +2067,8 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
   END Condition;
 
   PROCEDURE Open* (v: INTEGER);
-  BEGIN pc := 0; tdx := 0; strx := 0; RH := 0; codeFix := 0; typeFixCount := 0; check := v # 0; version := v;
+  BEGIN pc := 0; tdx := 0; strx := 0; RH := 0; codeFix := 0; relocationEnd := 0;
+    typeFixCount := 0; check := v # 0; version := v;
     IF v = 0 THEN
       armcode[0] := 0; armcode[1] := 0;
       (* CPU exceptions (NMI..SysTick) *)

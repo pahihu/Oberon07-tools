@@ -24,6 +24,25 @@ _core_start:
     ldr r3, =native_file_io_bridge
     bx r3
     .ltorg
+    /* Kernel services at consecutive eight-byte slots. */
+    .macro service offset, bridge
+    .org \offset
+    ldr r3, =\bridge
+    bx r3
+    .ltorg
+    .endm
+    service 32, native_collect_bridge
+    service 40, native_live_bridge
+    service 48, native_heap_used_bridge
+    service 56, native_heap_size_bridge
+    service 64, native_bitmap_bridge
+    service 72, native_pixel_word_bridge
+    service 80, native_free_bridge
+    service 88, native_module_name_bridge
+    service 96, native_command_name_bridge
+    service 104, native_log_bridge
+    service 112, native_lookup_bridge
+    service 120, native_address_bridge
 #endif
 
 .text
@@ -124,17 +143,35 @@ native_run_bridge:
     mov sp, r4
     pop {r4, pc}
 
-.thumb_func
-native_file_io_bridge:
+    .macro bridge name, target, four=0
+    .thumb_func
+\name:
     push {r4, lr}
     mov r4, sp
     mov r3, r4
     lsrs r3, r3, #3
     lsls r3, r3, #3
     mov sp, r3
-    bl po_native_file_io
+    .if \four
+    mov r3, r7
+    .endif
+    bl \target
     mov sp, r4
     pop {r4, pc}
+    .endm
+    bridge native_file_io_bridge, po_native_file_io, 1
+    bridge native_collect_bridge, po_collect
+    bridge native_live_bridge, po_live
+    bridge native_heap_used_bridge, po_heap_used
+    bridge native_heap_size_bridge, po_heap_size
+    bridge native_bitmap_bridge, po_bitmap
+    bridge native_pixel_word_bridge, po_pixel_word
+    bridge native_free_bridge, po_native_free
+    bridge native_module_name_bridge, po_native_module_name
+    bridge native_command_name_bridge, po_native_named_command, 1
+    bridge native_log_bridge, po_native_bind_log
+    bridge native_lookup_bridge, po_native_lookup
+    bridge native_address_bridge, po_native_command_address
 
 .global po_native_io_call
 .thumb_func

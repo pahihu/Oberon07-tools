@@ -83,18 +83,28 @@ class Volume:
             if right:
                 self.read_directory(right)
 
-    def file_sectors(self, adr):
+    def file_blocks(self, adr):
         header = struct.unpack("<256I", self.read(adr))
         if header[0] != FILE or header[9] >= 64 + 12 * 256 or header[24] != adr:
             raise ValueError(f"invalid Oberon file header at {adr}")
         n = header[9] + 1
         sectors = list(header[24:24 + min(n, 64)])
+        indexes = []
         for page in range((max(0, n - 64) + 255) // 256):
             extension = header[12 + page]
             remaining = min(256, n - 64 - page * 256)
             sectors.extend(struct.unpack("<256I", self.read(extension))[:remaining])
-            sectors.append(extension)
-        return [s // 29 for s in sectors]
+            indexes.append(extension)
+        return header, sectors, indexes
+
+    def file_sectors(self, adr):
+        _, sectors, indexes = self.file_blocks(adr)
+        return [s // 29 for s in sectors + indexes]
+
+    def read_file(self, name):
+        header, sectors, _ = self.file_blocks(self.entries[name])
+        body = b"".join(self.read(adr) for adr in sectors)
+        return body[352:header[9] * SECTOR + header[10]]
 
     def allocate(self):
         while self.hint in self.used:
