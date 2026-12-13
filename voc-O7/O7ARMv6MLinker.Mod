@@ -26,7 +26,7 @@ MODULE O7ARMv6MLinker;
 
 	CONST versionkey = 1X; wideVersion = 2X; MT = 6; SB = 3;
 		maxModules = 55; maxImports = 15;
-		staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3;
+		staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3; realCall = 4;
 		trace = FALSE;
 
 	TYPE Module = POINTER TO ModDesc;
@@ -71,7 +71,7 @@ MODULE O7ARMv6MLinker;
 	VAR
 		root: Module;
 		modules: ARRAY maxModules OF Module;
-		loading: INTEGER;
+		loading, realEntry: INTEGER;
 		flash: ARRAY 200000H DIV 2 OF INTEGER; flashW: INTEGER;
 		memW: INTEGER; (* bytes *)
 		nPtrs: INTEGER;
@@ -641,6 +641,46 @@ MODULE O7ARMv6MLinker;
 		RETURN owner
 	END Resolve;
 
+	PROCEDURE AppendReal(): BOOLEAN;
+		VAR F: Files.File; R: Files.Rider; size, count, magic, start, i, offset, previous, address: INTEGER;
+			lo, hi: CHAR;
+	BEGIN
+		IF realEntry # 0 THEN RETURN TRUE END;
+		F := RedirFiles.Old("O7ARMv6MReal.bin");
+		IF F = NIL THEN res := 13; RETURN FALSE END;
+		Files.Set(R, F, 0); Files.ReadInt(R, magic);
+		Files.ReadInt(R, size); Files.ReadInt(R, count);
+		IF (size < 4) OR (size > target.flashSize) OR (size MOD 4 # 0) OR
+				(count < 0) OR (count > size DIV 4) OR (magic # 5246374FH) OR
+				(Files.Length(F) # 12+size+4*count) THEN
+			res := 14; RETURN FALSE
+		END;
+		start := (flashW+1) DIV 2 * 2;
+		IF (start + size DIV 2 > LEN(flash)) OR (start * 2 + size > target.flashSize) THEN
+			res := 8; RETURN FALSE
+		END;
+		IF ODD(flashW) THEN ARMv6M.EmitNOP(flash, flashW) END;
+		FOR i := 1 TO size DIV 2 DO
+			Files.Read(R, lo); Files.Read(R, hi);
+			flash[flashW] := ORD(lo) + ORD(hi)*100H; INC(flashW)
+		END;
+		previous := -1;
+		WHILE count > 0 DO
+			Files.ReadInt(R, offset);
+			IF (offset <= previous) OR (offset MOD 4 # 0) OR (offset >= size) THEN
+				res := 14; RETURN FALSE
+			END;
+			i := start + offset DIV 2;
+			address := flash[i] + 10000H*flash[i+1];
+			IF (address < 0) OR (address >= size) THEN res := 14; RETURN FALSE END;
+			INC(address, target.flashStart + start*2);
+			flash[i] := address MOD 10000H; flash[i+1] := address DIV 10000H MOD 10000H;
+			previous := offset; DEC(count)
+		END;
+		realEntry := start;
+		RETURN TRUE
+	END AppendReal;
+
 	PROCEDURE LinkWide(mod: Module; ramBase: INTEGER): BOOLEAN;
 		VAR owner: Module; site, marker, prev, bank, kind, value, i, address: INTEGER;
 	BEGIN
@@ -651,7 +691,7 @@ MODULE O7ARMv6MLinker;
 			marker := flash[i]; prev := marker MOD 10000H;
 			bank := marker DIV 10000H MOD 16; kind := marker DIV 100000H;
 			value := flash[i+1]; owner := Resolve(mod, bank, value);
-			IF ((prev # 0) & (prev >= site-1)) OR (kind < 0) OR (kind > importedCall) OR
+			IF ((prev # 0) & (prev >= site-1)) OR (kind < 0) OR (kind > realCall) OR
 					(owner = NIL) OR (value < 0) THEN RETURN FALSE END;
 			IF kind <= importedData THEN
 				IF (kind = staticBase) & ((bank # 0) OR (value # 0)) OR
@@ -659,11 +699,14 @@ MODULE O7ARMv6MLinker;
 					RETURN FALSE
 				END;
 				address := ramBase + owner.data + value
+			ELSIF kind = realCall THEN
+				IF (bank # 0) OR (value # 0) OR ~AppendReal() THEN RETURN FALSE END;
+				address := realEntry
 			ELSE
 				IF (value MOD 4 # 0) OR (value DIV 4 >= owner.codeLen) THEN RETURN FALSE END;
 				address := owner.code + value DIV 4
 			END;
-			IF kind = importedCall THEN
+			IF kind >= importedCall THEN
 				address := address - i - 2;
 				IF (address < -800000H) OR (address >= 800000H) THEN RETURN FALSE END;
 				ARMv6M.EmitBL(flash, i, address)
@@ -708,7 +751,7 @@ MODULE O7ARMv6MLinker;
 			mod := root;
 			WHILE mod # NIL DO
 				IF (mod.format = wideVersion) & ~LinkWide(mod, StkOrg) THEN
-					error(4, mod.name); RETURN
+					IF res = 0 THEN error(4, mod.name) END; RETURN
 				END;
 				mod := mod.next
 			END;
@@ -890,7 +933,7 @@ MODULE O7ARMv6MLinker;
 				IF S.class = Texts.Name THEN
 					Texts.WriteString(W, "linking "); Texts.WriteString(W, S.s); Texts.WriteString(W, " ");
 
-					root := NIL; loading := 0;
+					root := NIL; loading := 0; realEntry := 0;
 					flashW := target.flashOrg DIV 2;
 					memW := 0;
 					nPtrs := 0;
@@ -965,6 +1008,8 @@ MODULE O7ARMv6MLinker;
 					| 10: Texts.WriteString(W, "write BIN failed")
 					| 11: Texts.WriteString(W, "recompile legacy module for wide module table: "); Texts.WriteString(W, importing)
 					| 12: Texts.WriteString(W, "too many linked modules (limit 55): "); Texts.WriteString(W, importing)
+					| 13: Texts.WriteString(W, "O7ARMv6MReal.bin is required for REAL operations")
+					| 14: Texts.WriteString(W, "invalid O7ARMv6MReal.bin")
 					END;
 					Texts.WriteLn(W)
 				END

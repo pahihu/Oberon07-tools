@@ -54,7 +54,9 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 
 		maxCode = 30000; maxStrx = 2400; maxTD = 160; C24 = 1000000H;
 		wideVersion = 2; branchWords = 3; maxImports* = 15;
-		staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3;
+		staticBase = 0; importedData = 1; procedureAddress = 2; importedCall = 3; realCall = 4;
+		realAdd = 0; realSub = 1; realMul = 2; realDiv = 3;
+		realFloat = 4; realFloor = 5; realCompare = 6;
 		Reg = 10; RegI = 11; Cond = 12;	(*internal item modes*)
 
 	(*frequently used opcodes*)	U = 2000H; V = 1000H;
@@ -1331,8 +1333,8 @@ http://ecee.colorado.edu/ecen3000/labs/lab3/files/DDI0419C_arm_architecture_v6m_
 					RSBS0(x.r)
 			END
 		ELSIF x.type.form = ORB.Real THEN
-			IF x.mode = ORB.Const THEN x.a := x.a + 7FFFFFFFH + 1
-			ELSE load0(0, x); Put10(0, Mov, RH, 0, 0); Put0(Fsb, x.r, RH, x.r)
+			IF x.mode = ORB.Const THEN x.a := ORDSET(BITS(x.a) / {31})
+			ELSE load0(0, x); Put10(0, Xor, x.r, x.r, -7FFFFFFFH-1)
 			END
 		ELSE (*form = Set*)
 			IF x.mode = ORB.Const THEN x.a := -x.a-1
@@ -1490,14 +1492,34 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 
 	(* Code generation for REAL operators *)
 
-	PROCEDURE RealOp*(op: INTEGER; VAR x, y: Item);	 (* x := x op y *)
-	BEGIN load0(0, x); load0(0, y);
-		IF op = ORS.plus THEN Put0(Fad, RH-2, x.r, y.r)
-		ELSIF op = ORS.minus THEN Put0(Fsb, RH-2, x.r, y.r)
-		ELSIF op = ORS.times THEN Put0(Fml, RH-2, x.r, y.r)
-		ELSIF op = ORS.rdiv THEN Put0(Fdv, RH-2, x.r, y.r)
+	PROCEDURE ^ SaveRegs(r: LONGINT);
+
+	(* The linker adds the software implementation when an object uses it.
+	   The helper takes two bit patterns and an operation in r0-r2. *)
+	PROCEDURE CallReal(service, dest, lhs, rhs: INTEGER);
+		VAR i: INTEGER;
+	BEGIN
+		SaveRegs(RH);
+		Put20(0, Ldr, 0, SP, (RH-1-lhs)*4);
+		Put20(0, Ldr, 1, SP, (RH-1-rhs)*4);
+		Put10(0, Mov, 2, 0, service);
+		Relocate(realCall, 0, 0); INCL(RM, LNK);
+		IF (service = realFloor) & check THEN Put1(Cmp, 1, 1, 0); Trap(NE, 7) END;
+		Put00(0, Mov, dest, 0, 0);
+		FOR i := 0 TO dest-1 DO Put20(0, Ldr, i, SP, (RH-1-i)*4) END;
+		Put10(0, Add, SP, SP, RH*4); DEC(frame, RH*4)
+	END CallReal;
+
+	PROCEDURE RealOp*(op: INTEGER; VAR x, y: Item);
+		VAR service: INTEGER;
+	BEGIN
+		IF op = ORS.plus THEN service := realAdd
+		ELSIF op = ORS.minus THEN service := realSub
+		ELSIF op = ORS.times THEN service := realMul
+		ELSE service := realDiv
 		END;
-		DEC(RH); x.r := RH-1
+		load0(0, x); load0(0, y);
+		CallReal(service, RH-2, x.r, y.r); DEC(RH); x.r := RH-1
 	END RealOp;
 
 	(* Code generation for set operators *)
@@ -1617,14 +1639,11 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	END SetRelation;
 *)
 
-	PROCEDURE RealRelation*(op: INTEGER; VAR x, y: Item); (* x := x < y *)
+	PROCEDURE RealRelation*(op: INTEGER; VAR x, y: Item);
 	BEGIN
-		IF (y.mode = ORB.Const) & (y.a = 0) THEN
-			load(x); Put1a(Cmp, x.r, x.r, y.a);
-			DEC(RH)
-		ELSE load0(0, x); load0(0, y); Put0(Fsb, x.r, x.r, y.r); DEC(RH, 2)
-		END ;
-		SetCC(x, relmap[op - ORS.eql])
+		load0(0, x); load0(0, y);
+		CallReal(realCompare+op-ORS.eql, RH-2, x.r, y.r);
+		Put1(Cmp, RH-2, RH-2, 0); DEC(RH, 2); SetCC(x, NE)
 	END RealRelation;
 
 	PROCEDURE StringRelation*(op: INTEGER; VAR x, y: Item); (* x := x < y *)
@@ -2065,9 +2084,12 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	PROCEDURE Abs*(VAR x: Item);
 		VAR pc0: LONGINT;
 	BEGIN
-		IF x.mode = ORB.Const THEN x.a := ABS(x.a)
+		IF x.mode = ORB.Const THEN
+			IF x.type.form = ORB.Real THEN x.a := ORDSET(BITS(x.a) - {31})
+			ELSE x.a := ABS(x.a)
+			END
 		ELSE load0(0, x);
-			IF x.type.form = ORB.Real THEN Put10(0, Lsl, x.r, x.r, 1); Put1(Ror, x.r, x.r, 1)
+			IF x.type.form = ORB.Real THEN Put10(0, And, x.r, x.r, 7FFFFFFFH)
 			ELSE
 				Put1(Cmp, x.r, x.r, 0);
 				pc0 := pc; Put3orig(BC, GE, 0);
@@ -2083,11 +2105,11 @@ http://www.inf.ethz.ch/personal/wirth/Oberon/Oberon.ARM.Compiler.pdf
 	END Odd;
 
 	PROCEDURE Floor*(VAR x: Item);
-	BEGIN load0(0, x); Put10(0, Mov+U, RH, 0, 4B00H); Put0(Fad+V, x.r, x.r, RH)
+	BEGIN load0(0, x); CallReal(realFloor, x.r, x.r, x.r)
 	END Floor;
 
 	PROCEDURE Float*(VAR x: Item);
-	BEGIN load0(0, x); Put10(0, Mov+U, RH, 0, 4B00H);	Put0(Fad+U, x.r, x.r, RH)
+	BEGIN load0(0, x); CallReal(realFloat, x.r, x.r, x.r)
 	END Float;
 
 	PROCEDURE Ord*(VAR x: Item);

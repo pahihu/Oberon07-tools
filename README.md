@@ -127,6 +127,29 @@ link the bundled `MicroIEEE754` module:
 ./O7ARMv6MLinker Link LPC4088 MicroIEEE754
 ```
 
+### REAL on ARMv6-M and ARMv7-M
+
+Both backends support single-precision arithmetic, ordered comparisons,
+`ABS`, `FLT` and `FLOOR`. Comparisons treat positive and negative zero as
+equal. When either operand is NaN, only `#` is true. With runtime checks
+enabled, `FLOOR` traps when the result cannot be represented as an `INTEGER`.
+
+ARMv6-M firmware uses a software implementation linked into flash.
+From `voc-O7/`, build the helper with the Arm GNU toolchain and Python 3:
+
+```sh
+make O7ARMv6MReal.bin
+```
+
+Keep the helper in the linker's working directory or on its
+`~/.o7.red` search path. The linker includes it only for images that use
+software REAL operations. Rebuild `O7ARMv6MP` and `O7ARMv6MLinker` together
+before compiling those modules.
+
+ARMv7-M emits VFP instructions. Use an FPU-equipped target with the FPU
+enabled at startup and rebuild `O7ARMv7MP` after applying the changes. The
+`.a7m` format uses 32-bit words on 32-bit and 64-bit hosts.
+
 ***
 
 **NOTE**: Don't forget the excellent [Astrobe for RISC5](https://www.astrobe.com/RISC5/), otherwise here is the code. Good luck!

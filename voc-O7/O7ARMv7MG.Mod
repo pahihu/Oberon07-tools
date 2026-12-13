@@ -78,7 +78,7 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 		Add = 8; Sub = 9; Cmp = 9; Mul = 10; Div = 11;
 		Ldr = 8; Str = 10;
 		BR = 0; BLR = 1; BC = 2; BL = 3;
-		MI = 0; PL = 8; EQ = 1; NE = 9; LT = 5; GE = 13; LE = 6; GT = 14;
+		MI = 0; PL = 8; EQ = 1; NE = 9; LS = 3; HI = 11; LT = 5; GE = 13; LE = 6; GT = 14;
 
 		TYPE Item* = RECORD
 			mode*: INTEGER;
@@ -1096,6 +1096,8 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 		CASE cond OF MI: RETURN ARMv6M.MI
 		| EQ: RETURN ARMv6M.EQ
 		| 2: RETURN ARMv6M.CC
+		| LS: RETURN ARMv6M.LS
+		| HI: RETURN ARMv6M.HI
 		| LT: RETURN ARMv6M.LT
 		| LE: RETURN ARMv6M.LE
 		| 7: RETURN ARMv6M.AL
@@ -1789,7 +1791,7 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 					RSBS0(x.r)
 			END
 		ELSIF x.type.form = ORB.Real THEN
-			IF x.mode = ORB.Const THEN x.a := x.a + 7FFFFFFFH + 1
+			IF x.mode = ORB.Const THEN x.a := ORDSET(BITS(x.a) / {31})
 			ELSE
 				(* load0(0, x); Put10(0, Mov, RH, 0, 0); Put0(Fsb, x.r, RH, x.r) *)
 					loadReal(x);
@@ -2039,22 +2041,23 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 		END
 	END FPUToARMReg;
 
-	PROCEDURE RealRelation*(op: INTEGER; VAR x, y: Item); (* x := x < y *)
+	PROCEDURE RealRelation*(op: INTEGER; VAR x, y: Item);
+		VAR cond: INTEGER;
 	BEGIN
-		IF (y.mode = ORB.Const) & (y.a = 0) THEN
-			IF (x.mode = Reg) & (x.r >= 100H) THEN
-				FPUToARMReg(x);
-				UpdateFlags(x.r)
-			ELSE load(x); Put1a(Cmp, x.r, x.r, y.a)
-			END;
-			DEC(RH)
+		loadReal(x);
+		IF (y.mode = ORB.Const) & (BITS(y.a) - {31} = {}) THEN
+			ARMv7M.EmitVCMPE0(armcode, pc, 0, ER(x.r - 100H)); DEC(RH)
 		ELSE
-			loadReal(x); loadReal(y);
-			ARMv7M.EmitVCMPER(armcode, pc, 1, ER(x.r - 100H), ER(y.r - 100H));
-			ARMv7M.EmitVMRS(armcode, pc, 15 (* APSR_nzcv *));
-			DEC(RH, 2)
+			loadReal(y);
+			ARMv7M.EmitVCMPER(armcode, pc, 0, ER(x.r - 100H), ER(y.r - 100H)); DEC(RH, 2)
 		END;
-		SetCC(x, relmap[op - ORS.eql])
+		ARMv7M.EmitVMRS(armcode, pc, 15 (* APSR_nzcv *));
+		(* Unordered has N=Z=0 and C=V=1. Use MI and LS for ordered < and <=. *)
+		cond := relmap[op - ORS.eql];
+		IF op = ORS.lss THEN cond := MI
+		ELSIF op = ORS.leq THEN cond := LS
+		END;
+		SetCC(x, cond)
 	END RealRelation;
 
 	PROCEDURE StringRelation*(op: INTEGER; VAR x, y: Item); (* x := x < y *)
@@ -2504,7 +2507,10 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 	PROCEDURE Abs*(VAR x: Item);
 		VAR pc0: LONGINT;
 	BEGIN
-		IF x.mode = ORB.Const THEN x.a := ABS(x.a)
+		IF x.mode = ORB.Const THEN
+			IF x.type.form = ORB.Real THEN x.a := ORDSET(BITS(x.a) - {31})
+			ELSE x.a := ABS(x.a)
+			END
 		ELSIF x.type.form = ORB.Real THEN
 			(* load0(0, x); Put10(0, Lsl, x.r, x.r, 1); Put1(Ror, x.r, x.r, 1) *)
 				loadReal(x);
@@ -2523,62 +2529,35 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 	BEGIN load0(0, x); Put1(And, x.r, x.r, 1); SetCC(x, NE); DEC(RH)
 	END Odd;
 
-(* this is Trunc
 	PROCEDURE Floor*(VAR x: Item);
+		VAR saved, work, i, imm3, imm8: INTEGER; ok: BOOLEAN;
 	BEGIN
-		(*
-		load0(0, x); Put10(0, Mov+U, RH, 0, 4B00H); Put0(Fad+V, x.r, x.r, RH)
-		*)
-			loadReal(x);
-			ARMv7M.EmitVCVTRInt(armcode, pc,
-				TRUE, FALSE, TRUE, ER(x.r - 100H), ER(x.r - 100H));
-			FPUToARMReg(x)
-	END Floor;
-*)
-
-	PROCEDURE Floor*(VAR x: Item);
-		CONST S = 0;
-		VAR i, imm3, imm8: INTEGER;
-			ok: BOOLEAN;
-	BEGIN
-		(*
-		load0(0, x); Put10(0, Mov+U, RH, 0, 4B00H); Put0(Fad+V, x.r, x.r, RH)
-		*)
-			loadReal(x);
-			ASSERT(RH < MT, 100);
-			ASSERT(RH # SP, 101);
-			(* save FPSCR *)
-				ARMv7M.EmitVMRS(armcode, pc, ER(RH));
-			(* FPSCR.RMode := RM (A2.6.2) *)
-				(* FPSCR - {22,23} *)
-					ARMv7M.EncodeMI12(0C00000H, i, imm3, imm8, ok);
-					ASSERT(ok, 102);
-					ARMv7M.EmitDPMI(armcode, pc,
-						i, 2 + S, ER(RH), imm3, ER(x.r - 100H), imm8);
-							(* S=1: N, Z, C will be updated *) (* NOTE: C *)
-				(* FPSCR - {22} + {23} *)
-					ARMv7M.EncodeMI12(800000H, i, imm3, imm8, ok);
-					ASSERT(ok, 103);
-					ARMv7M.EmitDPMI(armcode, pc,
-						i, 4 + S, ER(x.r - 100H), imm3, ER(x.r - 100H), imm8);
-							(* S=1: N, Z, C will be updated *) (* NOTE: C *)
-				(* FPSCR := FPSCR - {22} + {23} *)
-					ARMv7M.EmitVMSR(armcode, pc, ER(x.r - 100H));
-			ARMv7M.EmitVCVTRInt(armcode, pc,
-				TRUE, TRUE, TRUE, ER(x.r - 100H), ER(x.r - 100H));
-			(* restore saved FPSCR *)
-				ARMv7M.EmitVMSR(armcode, pc, ER(RH));
-			FPUToARMReg(x)
+		loadReal(x);
+		saved := ER(RH); work := ER(x.r-100H);
+		ASSERT(RH < MT, 100);
+		INCL(RM, RH); INCL(RM, x.r-100H);
+		ARMv7M.EmitVMRS(armcode, pc, saved);
+		(* Clear the rounding mode and invalid flag, then select round down. *)
+		ARMv7M.EncodeMI12(0C00000H, i, imm3, imm8, ok); ASSERT(ok, 101);
+		ARMv7M.EmitDPMI(armcode, pc, i, 2, saved, imm3, work, imm8);
+		ARMv7M.EncodeMI12(1, i, imm3, imm8, ok); ASSERT(ok, 102);
+		ARMv7M.EmitDPMI(armcode, pc, i, 2, work, imm3, work, imm8);
+		ARMv7M.EncodeMI12(800000H, i, imm3, imm8, ok); ASSERT(ok, 103);
+		ARMv7M.EmitDPMI(armcode, pc, i, 4, work, imm3, work, imm8);
+		ARMv7M.EmitVMSR(armcode, pc, work);
+		ARMv7M.EmitVCVTRInt(armcode, pc, TRUE, TRUE, TRUE, work, work);
+		IF check THEN ARMv7M.EmitVMRS(armcode, pc, work) END;
+		ARMv7M.EmitVMSR(armcode, pc, saved);
+		IF check THEN
+			Put1(And, x.r-100H, x.r-100H, 1); Trap(NE, 7)
+		END;
+		FPUToARMReg(x)
 	END Floor;
 
 	PROCEDURE Float*(VAR x: Item);
 	BEGIN
-		(*
-		load0(0, x); Put10(0, Mov+U, RH, 0, 4B00H); Put0(Fad+U, x.r, x.r, RH)
-		*)
-			loadReal(x);
-			ARMv7M.EmitVCVTRInt(armcode, pc,
-				FALSE, FALSE, TRUE, ER(x.r - 100H), ER(x.r - 100H))
+		loadReal(x);
+		ARMv7M.EmitVCVTRInt(armcode, pc, FALSE, FALSE, TRUE, ER(x.r - 100H), ER(x.r - 100H))
 	END Float;
 
 	PROCEDURE Ord*(VAR x: Item);
@@ -2704,7 +2683,7 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 	PROCEDURE FindPtrs(VAR R: Files.Rider; typ: ORB.Type; adr: LONGINT);
 		VAR fld: ORB.Object; i, s: LONGINT;
 	BEGIN
-		IF (typ.form = ORB.Pointer) OR (typ.form = ORB.NilTyp) THEN Files.WriteLInt(R, adr)
+		IF (typ.form = ORB.Pointer) OR (typ.form = ORB.NilTyp) THEN Files.WriteInt(R, adr)
 		ELSIF typ.form = ORB.Record THEN
 			fld := typ.dsc;
 			WHILE fld # NIL DO FindPtrs(R, fld.type, fld.val + adr); fld := fld.next END
@@ -2738,43 +2717,43 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 		size := varsize + strx + comsize + (pc + nofimps + nofent + nofptrs + 1)*4;	(*varsize includes type descriptors*)
 
 		ORB.MakeFileName(name, modid, ".a7m"); (*write code file*)
-		F := RedirFiles.New(name); Files.Set(R, F, 0); Files.WriteString(R, modid); Files.WriteLInt(R, key); Files.Write(R, CHR(version));
-		Files.WriteLInt(R, size);
+		F := RedirFiles.New(name); Files.Set(R, F, 0); Files.WriteString(R, modid); Files.WriteInt(R, key); Files.Write(R, CHR(version));
+		Files.WriteInt(R, size);
 		obj := ORB.topScope.next;
 		WHILE (obj # NIL) & (obj.class = ORB.Mod) DO	(*imports*)
-			IF obj.dsc # ORB.system THEN Files.WriteString(R, obj(ORB.Module).orgname); Files.WriteLInt(R, obj.val) END ;
+			IF obj.dsc # ORB.system THEN Files.WriteString(R, obj(ORB.Module).orgname); Files.WriteInt(R, obj.val) END ;
 			obj := obj.next
 		END;
 		Files.Write(R, 0X);
-		Files.WriteLInt(R, tdx*4);
+		Files.WriteInt(R, tdx*4);
 		i := 0;
-		WHILE i < tdx DO Files.WriteLInt(R, data[i]); INC(i) END ; (*type descriptors*)
-		Files.WriteLInt(R, varsize - tdx*4);	(*data*)
-		Files.WriteLInt(R, strx);
+		WHILE i < tdx DO Files.WriteInt(R, data[i]); INC(i) END ; (*type descriptors*)
+		Files.WriteInt(R, varsize - tdx*4);	(*data*)
+		Files.WriteInt(R, strx);
 		FOR i := 0 TO strx-1 DO Files.Write(R, str[i]) END ;	(*strings*)
-		Files.WriteLInt(R, pc);	(*code len*)
+		Files.WriteInt(R, pc);	(*code len*)
 		FOR i := 0 TO pc-1 DO
-			Files.WriteLInt(R, armcode[i])
+			Files.WriteInt(R, armcode[i])
 		END; (*program*)
 		obj := ORB.topScope.next;
 		WHILE obj # NIL DO	(*commands*)
 			IF (obj.exno # 0) & (obj.class = ORB.Const) & (obj.type.form = ORB.Proc) &
 					(obj.type.nofpar = 0) & (obj.type.base = ORB.noType) THEN
-				Files.WriteString(R, obj.name); Files.WriteLInt(R, obj.val)
+				Files.WriteString(R, obj.name); Files.WriteInt(R, obj.val)
 			END;
 			obj := obj.next
 		END;
 		Files.Write(R, 0X);
-		Files.WriteLInt(R, nofent); Files.WriteLInt(R, entry);
+		Files.WriteInt(R, nofent); Files.WriteInt(R, entry);
 		obj := ORB.topScope.next;
 		WHILE obj # NIL DO	(*entries*)
 			IF obj.exno # 0 THEN
 				IF (obj.class = ORB.Const) & (obj.type.form = ORB.Proc) OR (obj.class = ORB.Var) THEN
-					Files.WriteLInt(R, obj.val)
+					Files.WriteInt(R, obj.val)
 				ELSIF obj.class = ORB.Typ THEN
-					IF obj.type.form = ORB.Record THEN Files.WriteLInt(R,	obj.type.len MOD 10000H)
+					IF obj.type.form = ORB.Record THEN Files.WriteInt(R,	obj.type.len MOD 10000H)
 					ELSIF (obj.type.form = ORB.Pointer) & ((obj.type.base.typobj = NIL) OR (obj.type.base.typobj.exno = 0)) THEN
-						Files.WriteLInt(R, obj.type.base.len MOD 10000H)
+						Files.WriteInt(R, obj.type.base.len MOD 10000H)
 					END
 				END
 			END;
@@ -2785,8 +2764,8 @@ http://infocenter.arm.com/help/topic/com.arm.doc.ddi0439d/DDI0439D_cortex_m4_pro
 			IF obj.class = ORB.Var THEN FindPtrs(R, obj.type, obj.val) END ;
 			obj := obj.next
 		END;
-		Files.WriteLInt(R, -1);
-		Files.WriteLInt(R, fixorgP); Files.WriteLInt(R, fixorgD); Files.WriteLInt(R, fixorgT); Files.WriteLInt(R, entry);
+		Files.WriteInt(R, -1);
+		Files.WriteInt(R, fixorgP); Files.WriteInt(R, fixorgD); Files.WriteInt(R, fixorgT); Files.WriteInt(R, entry);
 		Files.Write(R, "O"); Files.Register(F)
 	END Close;
 
