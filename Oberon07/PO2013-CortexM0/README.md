@@ -93,6 +93,7 @@ loader through the native `Files`, `FileDir` and `Kernel`, then loads
 `System.rm0` and its desktop imports. The image includes writable storage,
 the standard desktop and drawing modules, and the on-disk compiler.
 It ships their sources and `.m0s` symbol files for recompilation.
+The build stages ASCII module sources with CRLF line endings for `Edit.Open`.
 
 The default `make` and `make run` targets build and launch this image.
 `make run-legacy` launches the separate ORPC-based desktop.

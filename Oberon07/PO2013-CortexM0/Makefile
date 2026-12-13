@@ -70,10 +70,9 @@ NATIVE_OBJECTS = $(patsubst %.Mod,%.rm0,$(patsubst %.txt,%,$(notdir $(NATIVE_DES
 NATIVE_FILES = $(addprefix build/native-image/,$(NATIVE_OBJECTS) $(NATIVE_SOURCES) \
                  $(NATIVE_SOURCES:.Mod=.m0s))
 
-build/native-image/native.stamp: build/cross/CrossCompile $(NATIVE_IMAGE_SOURCES) Makefile
+build/native-image/native.stamp: build/cross/CrossCompile $(NATIVE_IMAGE_SOURCES) stage_sources.py Makefile
 	mkdir -p "$(@D)"
-	@for source in $(NATIVE_IMAGE_SOURCES); do base=$${source##*/}; \
-	    cp "$$source" "$(@D)/$${base%.txt}" || exit; done
+	$(PYTHON) -B stage_sources.py "$(@D)" $(NATIVE_IMAGE_SOURCES)
 	cd "$(@D)" && printf '%s\n' $(NATIVE_SOURCES) | \
 	    $(CROSS_HOST_RUN) "$(abspath build/cross/CrossCompile)"
 	touch "$@"

@@ -103,11 +103,16 @@ def main():
         disk = directory / "check.img"
         shutil.copyfile(core.parent / "NativeM0.img", disk)
         with disk.open("rb") as image:
-            files = Volume(image).entries
+            fs = Volume(image)
+            files = fs.entries
             assert b"Modules.bin" in files
             assert all(name in files for name in (b"System.rm0", b"Input.rm0", b"ORP.rm0"))
             assert not any(name.lower().endswith((b".rsc", b".sm0", b".smb"))
                            for name in files)
+            source = fs.read_file(b"Sierpinski.Mod")
+            original = (core.parent.parent / "../PO2013/Sierpinski.Mod.txt").read_bytes()
+            assert source.splitlines() == original.splitlines()
+            assert source.count(b"\r\n") == len(original.splitlines())
             compiler_sectors = {name: files[f"{name}.rm0".encode()]
                                 for name in COMPILER_MODULES}
 
